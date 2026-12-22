@@ -8,12 +8,13 @@
 class QMenu;
 
 // 贴图窗口：无边框置顶，滚轮缩放（锚点跟随鼠标）、拖拽移动、
-// Alt+滚轮调透明度、双击复制、右键菜单（点击穿透等）
+// Alt+滚轮调透明度、双击关闭、右键菜单（点击穿透等）
 class PinWindow : public QWidget
 {
     Q_OBJECT
 public:
     PinWindow(const QImage& image, const QPoint& atGlobal, QWidget* parent = nullptr);
+    ~PinWindow() override;
 
     static void pinImage(const QImage& image, const QPoint& atGlobal);
     static void setAllClickThrough(bool on);
@@ -23,6 +24,7 @@ public:
     bool isClickThrough() const { return m_clickThrough; }
 
 protected:
+    bool event(QEvent* e) override;
     void paintEvent(QPaintEvent*) override;
     void wheelEvent(QWheelEvent*) override;
     void mousePressEvent(QMouseEvent*) override;
@@ -35,7 +37,9 @@ protected:
 
 private:
     void applyZoom(qreal newZoom, const QPoint& anchorGlobal);
+    qreal maxZoom() const; // 受显示像素总量上限约束的放大倍数上限
     void updateDisplayPixmap();
+    void applyDprChange(); // 换屏/缩放变化后按新 DPR 重算尺寸
     void resetZoom();
     void saveToFile();
     void copyImage();

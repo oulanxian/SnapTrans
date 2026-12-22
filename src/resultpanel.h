@@ -10,6 +10,7 @@ class QKeyEvent;
 class QLabel;
 class QPlainTextEdit;
 class QPushButton;
+class QTimer;
 class Translator;
 
 // 截图后的「OCR 识别结果」面板：只负责文字提取，不含任何翻译控件
@@ -37,6 +38,7 @@ private:
     QPushButton* m_copyBtn = nullptr;
     QPushButton* m_exportBtn = nullptr;
     bool m_busy = false;
+    bool m_userEdited = false; // 识别中用户已编辑，结果不覆盖
 };
 
 // 截图后的「截图翻译」面板：识别原文 + 目标语言 + 译文
@@ -57,6 +59,7 @@ private slots:
 
 private:
     void startOcr();
+    void cancelTranslate();
     void setBusy(bool busy);
     void setStatus(const QString& text, bool error = false);
 
@@ -74,4 +77,11 @@ private:
     QLabel* m_status = nullptr;
     QString m_ocrLang;
     bool m_ocrBusy = false;
+    bool m_transBusy = false;
+    bool m_pendingRetranslate = false; // 翻译中切换目标语言，完成后自动重译
+    bool m_settingText = false;        // 程序写入原文时抑制 textChanged
+    QTimer* m_debounce = nullptr;      // 改原文防抖自动重译
+    QString m_requestText;             // 在途翻译的原文
+    QString m_requestTarget;           // 在途翻译的目标语言（状态行以请求时为准）
+    QString m_requestFallback;
 };

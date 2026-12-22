@@ -3,13 +3,16 @@
 #include <QList>
 #include <QObject>
 #include <QPair>
+#include <QPointer>
 #include <QString>
+
+#include <functional>
 
 class QNetworkAccessManager;
 class QNetworkReply;
 
 // 文本翻译：local（本地 Hy-MT3，llama-server）| google_free | deepl | baidu | mymemory，
-// 异步，结果通过信号返回
+// 异步，结果通过信号返回。新请求会中止旧请求；长文本按引擎上限分片顺序翻译后拼接。
 class Translator : public QObject
 {
     Q_OBJECT
@@ -33,7 +36,9 @@ public:
     void setProxy(const QString& mode, const QString& host, int port);
 
     static QString normalizeLang(const QString& code);   // "zh-CN" -> "zh"
-    static QString detectLang(const QString& text);      // 简单启发式：zh/en/ja/ko/ru，未知返回空
+    // 启发式检测：zh/en/ja/ko/fr/de/es/ru；拉丁语系拿不准时返回空（走引擎 auto，
+    // 不把法/德/西强行判成英语）
+    static QString detectLang(const QString& text);
     static QString displayName(const QString& provider); // 引擎中文名
     static QString langDisplayName(const QString& code); // 语言中文名
     static QList<QPair<QString, QString>> languages();   // {显示名, 代码}
@@ -47,13 +52,26 @@ private:
         QString src;
         QString text;
     };
+    // 单片翻译完成回调：(成功, 源语言, 译文或错误信息)
+    using DoneFn = std::function<void(bool ok, const QString& src, const QString& payload)>;
 
-    void startLocal(const QString& text, const QString& sl, const QString& tl, quint64 seq);
-    void startGoogle(const QString& text, const QString& sl, const QString& tl, quint64 seq);
-    void startDeepl(const QString& text, const QString& sl, const QString& tl, quint64 seq);
-    void startBaidu(const QString& text, const QString& sl, const QString& tl, quint64 seq);
-    void startMyMemory(const QString& text, const QString& sl, const QString& tl, quint64 seq);
+    void runChunks(quint64 seq, const QList<QPair<QString, QString>>& chunks,
+                   const QString& sl, const QString& tl, const QString& cacheKey);
+    void startChunk(const QString& text, const QString& sl, const QString& tl,
+                    quint64 seq, DoneFn done);
+    void startLocal(const QString& text, const QString& sl, const QString& tl,
+                    quint64 seq, DoneFn done);
+    void startGoogle(const QString& text, const QString& sl, const QString& tl,
+                     quint64 seq, DoneFn done);
+    void startDeepl(const QString& text, const QString& sl, const QString& tl,
+                    quint64 seq, DoneFn done);
+    void startBaidu(const QString& text, const QString& sl, const QString& tl,
+                    quint64 seq, DoneFn done);
+    void startMyMemory(const QString& text, const QString& sl, const QString& tl,
+                       quint64 seq, DoneFn done);
     void remember(const QString& key, const QString& src, const QString& text);
+    void trackReply(QNetworkReply* reply);
+    void abortInflight();
     bool stale(quint64 seq) const { return seq != m_seq; }
 
     QString m_provider;
@@ -65,5 +83,6 @@ private:
     QNetworkAccessManager* m_nam = nullptr;
     QNetworkAccessManager* m_localNam = nullptr; // 本机 llama-server 专用（不走代理）
     quint64 m_seq = 0;                     // 请求序号：只接受最新一次请求的结果
+    QList<QPointer<QNetworkReply>> m_inflight; // 在途请求：新请求/取消时中止
     QHash<QString, CacheEntry> m_cache;    // 翻译缓存，避免重复请求/触发免费额度限制
 };

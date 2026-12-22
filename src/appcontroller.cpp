@@ -16,6 +16,8 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QCursor>
+#include <QDir>
+#include <QFileInfo>
 #include <QDesktopServices>
 #include <QGuiApplication>
 #include <QImage>
@@ -53,6 +55,38 @@ QString AppController::withHotkey(const QString& text, const QString& key)
     return key.trimmed().isEmpty() ? text : QStringLiteral("%1 (%2)").arg(text, key);
 }
 
+void AppController::updateTrayHotkeyLabels(const QStringList& failed)
+{
+    auto label = [&failed](const QString& text, const QString& key) {
+        QString result = withHotkey(text, key);
+        if (!key.trimmed().isEmpty() && failed.contains(key))
+            result += QStringLiteral("（注册失败）");
+        return result;
+    };
+    if (m_snipAction)
+        m_snipAction->setText(label(QStringLiteral("截图"), m_settings.hotkeySnip));
+    if (m_textAction)
+        m_textAction->setText(label(QStringLiteral("文字翻译"), m_settings.hotkeyTextTrans));
+    if (m_ocrAction)
+        m_ocrAction->setText(label(QStringLiteral("OCR 提取：剪贴板图片"),
+                                   m_settings.hotkeyOcrClipboard));
+    if (m_pinAction)
+        m_pinAction->setText(label(QStringLiteral("贴图：剪贴板图像"),
+                                   m_settings.hotkeyPinClipboard));
+}
+
+void AppController::showMainWindow()
+{
+    if (!m_settings.desktopSprite)
+        setSpriteEnabled(true);
+    if (m_sprite) {
+        m_sprite->showSprite();
+        m_sprite->openPanel();
+    } else {
+        showTextDialog();
+    }
+}
+
 QStringList AppController::registerHotkeys()
 {
     return m_hotkeys->registerAll({
@@ -70,11 +104,18 @@ void AppController::start()
     applyLanguage();
     applyProxy();
 
-    // 退出时自动备份配置
+    // 退出时自动备份配置（备份含密钥明文，权限已在 backupConfig 内收紧）
     QObject::connect(qApp, &QCoreApplication::aboutToQuit, this, [this] {
-        if (m_settings.autoBackupConfig)
-            SystemOptions::backupConfig(m_settings.configPath());
+        if (m_settings.autoBackupConfig
+            && SystemOptions::backupConfig(m_settings.configPath()).isEmpty())
+            qWarning("SnapTrans: 退出时自动备份配置失败");
     });
+
+    // 启动时校准自启路径（程序被移动后更新注册表/LaunchAgent/desktop 文件）；
+    // 不弹 UAC：需要提权的部分只汇总提示，用户在设置中保存一次即可完成。
+    const QString autoStartError = SystemOptions::applyAutoStart(
+        m_settings.autoStart, QCoreApplication::applicationFilePath(),
+        /*allowElevation=*/false);
 
     const QStringList failed = registerHotkeys();
 
@@ -91,14 +132,15 @@ void AppController::start()
     m_tray->setToolTip(QStringLiteral("SnapTrans · 截图 / OCR / 翻译"));
 
     auto* menu = new QMenu;
-    menu->addAction(withHotkey(QStringLiteral("截图"), m_settings.hotkeySnip),
-                    this, &AppController::snipRequested);
-    menu->addAction(withHotkey(QStringLiteral("文字翻译"), m_settings.hotkeyTextTrans),
-                    this, &AppController::textTranslateRequested);
-    menu->addAction(withHotkey(QStringLiteral("OCR 提取：剪贴板图片"), m_settings.hotkeyOcrClipboard),
-                    this, &AppController::ocrClipboardRequested);
-    menu->addAction(withHotkey(QStringLiteral("贴图：剪贴板图像"), m_settings.hotkeyPinClipboard),
-                    this, &AppController::pinClipboardRequested);
+    m_snipAction = menu->addAction(UiStyle::lineIcon(QStringLiteral("camera")), QString(),
+                                   this, &AppController::snipRequested);
+    m_textAction = menu->addAction(UiStyle::lineIcon(QStringLiteral("text")), QString(),
+                                   this, &AppController::textTranslateRequested);
+    m_ocrAction = menu->addAction(UiStyle::lineIcon(QStringLiteral("scan")), QString(),
+                                  this, &AppController::ocrClipboardRequested);
+    m_pinAction = menu->addAction(UiStyle::lineIcon(QStringLiteral("pin")), QString(),
+                                  this, &AppController::pinClipboardRequested);
+    updateTrayHotkeyLabels(failed);
     m_spriteAction = menu->addAction(QStringLiteral("显示桌面精灵"));
     m_spriteAction->setCheckable(true);
     m_spriteAction->setChecked(m_settings.desktopSprite);
@@ -110,15 +152,19 @@ void AppController::start()
             m_sprite->openPanel();
     });
     menu->addSeparator();
-    menu->addAction(QStringLiteral("设置…"), this, &AppController::openSettings);
-    menu->addAction(QStringLiteral("打开保存目录"), this, &AppController::openSaveDir);
+    menu->addAction(UiStyle::lineIcon(QStringLiteral("settings")),
+                    QStringLiteral("设置…"), this, &AppController::openSettings);
+    menu->addAction(UiStyle::lineIcon(QStringLiteral("folder")),
+                    QStringLiteral("打开保存目录"), this, &AppController::openSaveDir);
     menu->addAction(QStringLiteral("编辑配置 config.ini"), this, &AppController::editConfig);
-    menu->addAction(QStringLiteral("重载配置"), this, &AppController::reloadSettings);
+    menu->addAction(UiStyle::lineIcon(QStringLiteral("refresh")),
+                    QStringLiteral("重载配置"), this, &AppController::reloadSettings);
     menu->addSeparator();
     menu->addAction(QStringLiteral("取消所有贴图穿透"), this, &AppController::disablePenetration);
     menu->addAction(QStringLiteral("关闭所有贴图"), this, &AppController::closeAllPins);
     menu->addSeparator();
-    menu->addAction(QStringLiteral("退出"), this, &AppController::quitApp);
+    menu->addAction(UiStyle::lineIcon(QStringLiteral("power")),
+                    QStringLiteral("退出"), this, &AppController::quitApp);
     m_tray->setContextMenu(menu);
 
     connect(m_tray, &QSystemTrayIcon::activated, this,
@@ -132,11 +178,15 @@ void AppController::start()
     if (m_settings.desktopSprite)
         m_sprite->showSprite();
 
-    if (!failed.isEmpty()) {
-        m_tray->showMessage(QStringLiteral("SnapTrans 热键注册失败"),
-                            QStringLiteral("热键 “%1” 可能被其他程序占用（如 Snipaste），"
-                                           "请到“设置 → 快捷键”修改。")
-                                .arg(failed.join(QStringLiteral("”、“"))),
+    if (!failed.isEmpty() || !autoStartError.isEmpty()) {
+        QStringList problems;
+        if (!failed.isEmpty())
+            problems << QStringLiteral("热键 “%1” 注册失败，可能被其他程序占用"
+                                       "（如 Snipaste），请到“设置 → 快捷键”修改。")
+                            .arg(failed.join(QStringLiteral("”、“")));
+        if (!autoStartError.isEmpty())
+            problems << QStringLiteral("开机自启动：%1").arg(autoStartError);
+        m_tray->showMessage(QStringLiteral("SnapTrans"), problems.join(QStringLiteral("\n")),
                             QSystemTrayIcon::Warning, 6000);
     } else {
         m_tray->showMessage(QStringLiteral("SnapTrans 已运行"),
@@ -187,15 +237,25 @@ void AppController::snipRequested()
 void AppController::pinClipboardRequested()
 {
     const QClipboard* cb = QGuiApplication::clipboard();
-    const QMimeData* md = cb->mimeData();
+    const QMimeData* md = cb ? cb->mimeData() : nullptr;
     QImage img;
-    if (md->hasImage()) {
+    if (md && md->hasImage()) {
         img = qvariant_cast<QImage>(md->imageData());
-    } else if (md->hasUrls()) {
+    }
+    if (img.isNull() && md && md->hasUrls()) {
+        static const QStringList kImageSuffixes = {
+            QStringLiteral("png"), QStringLiteral("jpg"), QStringLiteral("jpeg"),
+            QStringLiteral("bmp"), QStringLiteral("gif"), QStringLiteral("webp"),
+            QStringLiteral("tif"), QStringLiteral("tiff")};
         for (const QUrl& u : md->urls()) {
             const QString lf = u.toLocalFile();
-            if (!lf.isEmpty() && img.load(lf))
+            const QFileInfo fi(lf);
+            if (lf.isEmpty() || !fi.isFile()
+                || !kImageSuffixes.contains(fi.suffix().toLower()))
+                continue;
+            if (img.load(lf) && !img.isNull())
                 break;
+            img = QImage();
         }
     }
     if (img.isNull()) {
@@ -261,7 +321,11 @@ void AppController::ocrClipboardRequested()
 void AppController::setSpriteEnabled(bool on)
 {
     m_settings.desktopSprite = on;
-    m_settings.sync();
+    QString syncError;
+    if (!m_settings.sync(&syncError) && m_tray)
+        m_tray->showMessage(QStringLiteral("SnapTrans"),
+                            QStringLiteral("保存设置失败：%1").arg(syncError),
+                            QSystemTrayIcon::Warning, 5000);
     if (m_sprite) {
         m_sprite->refreshSettings();
         if (on)
@@ -300,17 +364,26 @@ void AppController::reloadSettings()
     }
     applyLanguage();
     applyProxy();
-    SystemOptions::applyAutoStart(m_settings.autoStart, QCoreApplication::applicationFilePath());
+    // 用户主动重载/保存：允许提权完成自启变更，结果汇总提示，不再静默报成功。
+    const QString autoStartError = SystemOptions::applyAutoStart(
+        m_settings.autoStart, QCoreApplication::applicationFilePath(),
+        /*allowElevation=*/true);
     const QStringList failed = registerHotkeys();
+    updateTrayHotkeyLabels(failed);
     if (m_tray) {
-        if (failed.isEmpty())
+        QStringList problems;
+        if (!failed.isEmpty())
+            problems << QStringLiteral("热键 “%1” 注册失败（被占用或格式无效）。")
+                            .arg(failed.join(QStringLiteral("”、“")));
+        if (!autoStartError.isEmpty())
+            problems << QStringLiteral("开机自启动：%1").arg(autoStartError);
+        if (problems.isEmpty())
             m_tray->showMessage(QStringLiteral("SnapTrans"), QStringLiteral("配置已重载。"),
                                 QSystemTrayIcon::Information, 2000);
         else
             m_tray->showMessage(QStringLiteral("SnapTrans"),
-                                QStringLiteral("热键 “%1” 注册失败（被占用或格式无效）。")
-                                    .arg(failed.join(QStringLiteral("”、“"))),
-                                QSystemTrayIcon::Warning, 5000);
+                                problems.join(QStringLiteral("\n")),
+                                QSystemTrayIcon::Warning, 6000);
     }
 }
 
@@ -323,6 +396,15 @@ void AppController::openSettings()
     }
     m_settingsDlg = new SettingsDialog(&m_settings);
     m_settingsDlg->setAttribute(Qt::WA_DeleteOnClose);
+    // 录制热键期间暂停全局热键，避免录制组合被自己触发；录制结束按当前配置恢复。
+    connect(m_settingsDlg, &SettingsDialog::hotkeyRecordingChanged, this,
+            [this](bool recording) {
+                if (recording) {
+                    m_hotkeys->unregisterAll();
+                } else {
+                    updateTrayHotkeyLabels(registerHotkeys());
+                }
+            });
     connect(m_settingsDlg, &SettingsDialog::finished, this, [this](int result) {
         if (result == QDialog::Accepted)
             reloadSettings();
@@ -346,9 +428,18 @@ void AppController::applyLanguage()
     }
     if (lang == QLatin1String("zh")) {
         m_qtTranslator = new QTranslator(this);
-        const QString dir = QCoreApplication::applicationDirPath() + QStringLiteral("/translations");
-        if (m_qtTranslator->load(QStringLiteral("qt_zh_CN"), dir))
-            qApp->installTranslator(m_qtTranslator);
+        const QString appDir = QCoreApplication::applicationDirPath();
+        const QStringList dirs = {
+            appDir + QStringLiteral("/translations"),                    // Windows / 便携
+            appDir + QStringLiteral("/../Resources/translations"),       // macOS bundle
+            appDir + QStringLiteral("/../share/snaptrans/translations"), // Linux 安装
+        };
+        for (const QString& dir : dirs) {
+            if (m_qtTranslator->load(QStringLiteral("qt_zh_CN"), QDir::cleanPath(dir))) {
+                qApp->installTranslator(m_qtTranslator);
+                break;
+            }
+        }
     }
 }
 

@@ -1,4 +1,5 @@
 #pragma once
+#include <QColor>
 #include <QIcon>
 #include <QString>
 
@@ -8,14 +9,32 @@ class QLabel;
 class QPushButton;
 class QWidget;
 
-// 全局界面风格与通用控件工厂：统一所有窗口的配色、圆角、间距与状态提示
+// 全局界面风格与通用控件工厂：统一所有窗口的配色、圆角、间距与状态提示。
+// 配色：浅蓝青氛围底 + 素净白卡片，强调色蓝青（#1488A6 一系）。
 namespace UiStyle {
 
-// 在 main() 中调用一次：Fusion 风格 + 浅色调色板 + 全局 QSS
+// 在 main() 中调用一次：Fusion 风格 + 浅蓝青调色板 + 全局 QSS
 void apply(QApplication& app);
 
-// 应用图标（托盘 / 窗口共用）
+// 应用图标（托盘 / 窗口共用）。优先使用打包进资源的多尺寸
+// :/icons/app-<size>.png（16/24/32/48/64/128/256，缺哪个跳哪个），
+// 全部缺失时回退到代码绘制的多尺寸图标。
 QIcon appIcon();
+
+// 统一线性图标工厂（供各窗口用）：1.8px 圆头描边、24 视图框、
+// 无彩色背景，颜色默认取强调蓝青。name 取值：
+//   camera（截图） text（文字翻译） scan（OCR 提取） pin（贴图）
+//   settings（齿轮） folder（打开目录） refresh（重载） close（关闭）
+//   check（确认） copy（复制） save（保存） translate（地球/翻译）
+//   image（图片） clipboard（剪贴板） eye / eye-off（显示/隐藏密钥）
+//   plus / minus chevron-down chevron-up trash（清空/删除）
+//   power（退出） shield（管理员） backup（备份/历史）
+// 未知 name 返回空 QIcon（调用方应回退到文字按钮）。
+QIcon lineIcon(const QString& name, const QColor& color = QColor(), int size = 20);
+
+// 带线性图标的幽灵按钮（图标 + 可选文字）；text 为空时为纯图标按钮。
+QPushButton* iconButton(const QString& iconName, const QString& text,
+                        const QString& toolTip, QWidget* parent = nullptr);
 
 // 通用标签
 QLabel* title(const QString& text, QWidget* parent = nullptr);     // 窗口大标题

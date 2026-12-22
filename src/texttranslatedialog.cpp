@@ -11,6 +11,7 @@
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QScreen>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QShortcut>
@@ -25,12 +26,17 @@ constexpr int kMaxChars = 5000; // 单次翻译上限，避免超出各引擎长
 
 TextTranslateDialog::TextTranslateDialog(const AppSettings* settings, QWidget* parent)
     : QWidget(parent)
-    , m_settings(settings)
+    , m_settings(settings ? settings : &m_fallbackSettings) // settings 判空兜底
 {
     setProperty("appWindow", true);
     setWindowTitle(QStringLiteral("SnapTrans · 文字翻译"));
     resize(1000, 650);
     setMinimumSize(760, 500);
+    if (QScreen* sc = QGuiApplication::primaryScreen()) { // 小屏钳制
+        const QRect avail = sc->availableGeometry();
+        setMinimumSize(qMin(760, avail.width()), qMin(500, avail.height()));
+        resize(qMin(1000, avail.width()), qMin(650, avail.height()));
+    }
 
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(16, 14, 16, 14);
@@ -171,6 +177,22 @@ TextTranslateDialog::TextTranslateDialog(const AppSettings* settings, QWidget* p
     });
     connect(m_input, &QPlainTextEdit::textChanged, this, [this] {
         updateCount();
+        if (m_settingText)
+            return;
+        if (m_busy && m_input->toPlainText().trimmed() != m_requestText) {
+            // 输入已变化（自动翻译关时同样）：取消在途旧请求并清旧译文，
+            // 避免旧结果按新输入呈现
+            cancelTranslate();
+            clearOutput();
+            if (!m_auto->isChecked()
+                && !m_input->toPlainText().trimmed().isEmpty())
+                setStatus(QStringLiteral("原文已修改，旧译文已清除，点击「翻译」或按 Ctrl+Enter 重新翻译"));
+        }
+        if (m_input->toPlainText().trimmed().isEmpty()) {
+            cancelTranslate();
+            clearOutput();
+            return;
+        }
         if (m_auto->isChecked())
             m_debounce->start();
     });
@@ -182,14 +204,18 @@ TextTranslateDialog::TextTranslateDialog(const AppSettings* settings, QWidget* p
         if (!m_input->toPlainText().trimmed().isEmpty())
             translateNow();
     });
-    connect(m_srcLang, &QComboBox::currentIndexChanged, this, [this] {
-        if (m_auto->isChecked() && !m_input->toPlainText().trimmed().isEmpty())
-            translateNow();
-    });
-    connect(m_dstLang, &QComboBox::currentIndexChanged, this, [this] {
-        if (m_auto->isChecked() && !m_input->toPlainText().trimmed().isEmpty())
-            translateNow();
-    });
+    const auto onLangChanged = [this] {
+        if (!m_auto->isChecked() || m_input->toPlainText().trimmed().isEmpty())
+            return;
+        if (m_busy) {
+            m_pendingRetranslate = true; // 不吞切换：完成后按新语言重译
+            setStatus(QStringLiteral("语言已切换，当前翻译完成后自动重译"));
+            return;
+        }
+        translateNow();
+    };
+    connect(m_srcLang, &QComboBox::currentIndexChanged, this, onLangChanged);
+    connect(m_dstLang, &QComboBox::currentIndexChanged, this, onLangChanged);
     connect(m_translateBtn, &QPushButton::clicked, this, &TextTranslateDialog::translateNow);
     connect(m_copyBtn, &QPushButton::clicked, this, &TextTranslateDialog::copyResult);
     connect(swapBtn, &QPushButton::clicked, this, &TextTranslateDialog::swapLanguages);
@@ -210,6 +236,15 @@ TextTranslateDialog::TextTranslateDialog(const AppSettings* settings, QWidget* p
                   .arg(Translator::displayName(m_settings->translator)));
 }
 
+QString TextTranslateDialog::truncateWithNotice(const QString& text)
+{
+    if (text.size() <= kMaxChars)
+        return text;
+    setStatus(QStringLiteral("文本过长（%1 字），已截取前 %2 字翻译，其余部分未处理")
+                  .arg(text.size()).arg(kMaxChars), true);
+    return text.left(kMaxChars);
+}
+
 void TextTranslateDialog::prefillFromClipboard()
 {
     if (!m_input->toPlainText().trimmed().isEmpty())
@@ -217,15 +252,22 @@ void TextTranslateDialog::prefillFromClipboard()
     const QString t = QGuiApplication::clipboard()->text();
     if (t.trimmed().isEmpty())
         return;
-    m_input->setPlainText(t.left(kMaxChars)); // 触发防抖，自动翻译开启时会自动开始
+    const QString clipped = truncateWithNotice(t);
+    m_settingText = true;
+    m_input->setPlainText(clipped);
+    m_settingText = false;
+    updateCount();
+    if (m_auto->isChecked())
+        m_debounce->start();
 }
 
 void TextTranslateDialog::setSourceText(const QString& text, bool translateNow)
 {
-    m_debounce->stop();
+    cancelTranslate(); // 新原文先取消在途/排队翻译
+    const QString clipped = truncateWithNotice(text);
     {
         const QSignalBlocker blocker(m_input);
-        m_input->setPlainText(text.left(kMaxChars));
+        m_input->setPlainText(clipped);
     }
     updateCount();
     clearOutput();
@@ -260,9 +302,12 @@ void TextTranslateDialog::ensureTranslator()
     if (m_translator && sig == m_translatorSig)
         return;
     if (m_translator) {
+        m_translator->cancel();
         m_translator->disconnect(this);
         m_translator->deleteLater();
         m_translator = nullptr;
+        setBusy(false); // 设置重载不卡「翻译中」
+        m_pendingRetranslate = false;
     }
     m_translator = new Translator(m_settings->translator, m_settings->deeplKey,
                                   m_settings->baiduAppId, m_settings->baiduKey,
@@ -285,9 +330,20 @@ void TextTranslateDialog::clearOutput()
 
 void TextTranslateDialog::setBusy(bool busy)
 {
+    m_busy = busy;
     m_translateBtn->setEnabled(!busy);
     m_translateBtn->setText(busy ? QStringLiteral("翻译中…")
                                  : QStringLiteral("翻译  Ctrl+Enter"));
+}
+
+void TextTranslateDialog::cancelTranslate()
+{
+    if (m_debounce)
+        m_debounce->stop();
+    m_pendingRetranslate = false;
+    if (m_translator)
+        m_translator->cancel();
+    setBusy(false);
 }
 
 void TextTranslateDialog::translateNow()
@@ -295,19 +351,28 @@ void TextTranslateDialog::translateNow()
     m_debounce->stop();
     const QString text = m_input->toPlainText().trimmed();
     if (text.isEmpty()) {
+        cancelTranslate();
+        clearOutput(); // 清空原文时旧译文一并清掉
         setStatus(QStringLiteral("请输入或粘贴要翻译的文字"), true);
         return;
     }
     if (text.size() > kMaxChars) {
+        cancelTranslate();
+        clearOutput(); // 超长时清旧译文，不留错配
         setStatus(QStringLiteral("文本过长（%1 字），请分两段翻译（单次最多 %2 字）")
                       .arg(text.size()).arg(kMaxChars), true);
         return;
     }
+    if (m_busy)
+        cancelTranslate(); // 最新请求优先
 
     ensureTranslator();
     clearOutput();
     const QString src = m_srcLang->currentData().toString();
     const QString dst = m_dstLang->currentData().toString();
+    m_requestText = text;
+    m_requestDst = dst;
+    m_requestEngine = m_settings->translator;
     setBusy(true);
     setStatus(QStringLiteral("翻译中（引擎：%1）…")
                   .arg(Translator::displayName(m_settings->translator)));
@@ -317,32 +382,54 @@ void TextTranslateDialog::translateNow()
 
 void TextTranslateDialog::onTranslated(const QString& src, const QString& text)
 {
+    if (!m_busy)
+        return; // 已取消的旧请求
+    if (m_input->toPlainText().trimmed() != m_requestText) {
+        setBusy(false); // 输入已变化，丢弃旧结果
+        m_pendingRetranslate = false;
+        return;
+    }
     setBusy(false);
     m_lastDetectedSrc = src;
     m_output->setPlainText(text);
     m_outputCount->setText(QStringLiteral("%1 字").arg(text.size()));
     m_copyBtn->setEnabled(!text.isEmpty());
 
-    // 自动检测时源语言可能恰好等于目标语言 → Translator 会改用备用目标
-    QString dst = m_dstLang->currentData().toString();
+    // 状态行用请求时的目标语言/引擎（自动检测源=目标时 Translator 改用备用目标）
+    QString dst = m_requestDst;
     if (Translator::normalizeLang(src) == Translator::normalizeLang(dst))
         dst = m_settings->fallbackLang;
 
     setStatus(QStringLiteral("已翻译：%1 → %2 · 引擎：%3 · 译文 %4 字")
                   .arg(Translator::langDisplayName(src), Translator::langDisplayName(dst),
-                       Translator::displayName(m_settings->translator))
+                       Translator::displayName(m_requestEngine))
                   .arg(text.size()));
+    if (m_pendingRetranslate) {
+        m_pendingRetranslate = false;
+        if (!m_input->toPlainText().trimmed().isEmpty())
+            translateNow();
+    }
 }
 
 void TextTranslateDialog::onFailed(const QString& err)
 {
+    if (!m_busy)
+        return;
     setBusy(false);
+    if (m_pendingRetranslate) {
+        m_pendingRetranslate = false;
+        if (!m_input->toPlainText().trimmed().isEmpty()) {
+            translateNow();
+            return;
+        }
+    }
     setStatus(err, true);
     m_copyBtn->setEnabled(!m_output->toPlainText().isEmpty());
 }
 
 void TextTranslateDialog::swapLanguages()
 {
+    cancelTranslate();
     const QString oldSrc = m_srcLang->currentData().toString();
     const QString oldDst = m_dstLang->currentData().toString();
     QString newSrc, newDst;
@@ -372,7 +459,7 @@ void TextTranslateDialog::swapLanguages()
     const QString out = m_output->toPlainText();
     if (!out.trimmed().isEmpty()) {
         const QSignalBlocker b(m_input);
-        m_input->setPlainText(out.left(kMaxChars));
+        m_input->setPlainText(truncateWithNotice(out));
         updateCount();
     }
     clearOutput();
@@ -402,10 +489,10 @@ void TextTranslateDialog::pasteClipboard()
         setStatus(QStringLiteral("剪贴板中没有文字"), true);
         return;
     }
-    m_debounce->stop();
+    cancelTranslate();
     {
         const QSignalBlocker b(m_input);
-        m_input->setPlainText(t.left(kMaxChars));
+        m_input->setPlainText(truncateWithNotice(t));
     }
     updateCount();
     clearOutput();
@@ -419,7 +506,7 @@ void TextTranslateDialog::pasteClipboard()
 
 void TextTranslateDialog::clearAll()
 {
-    m_debounce->stop();
+    cancelTranslate(); // 清空取消在途翻译，结果不会自己回来
     {
         const QSignalBlocker b(m_input);
         m_input->clear();

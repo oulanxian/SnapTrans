@@ -1,23 +1,46 @@
 cmake_minimum_required(VERSION 3.21)
-project(SnapTrans VERSION 0.1.0 LANGUAGES CXX)
+project(SnapTrans VERSION 0.2.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
-find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets Network Concurrent)
+# 本地下限 6.4（便于 Linux/macOS 开发验证）；CI 使用 Qt 6.8.3。
+find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets Network Concurrent)
 
-# lw.PPOCR.C：纯 C 的 PP-OCRv6 推理运行时（共享库）+ 随程序分发的 Tiny/Small/Medium 模型
+option(SNAPTRANS_BUILD_SELFTEST "Build console selftest" ON)
+option(SNAPTRANS_BUILD_OCRLAB "Build ocrlab experiment (Windows only)" OFF)
+
+include(GNUInstallDirs)
+
+# lw.PPOCR.C：纯 C 的 PP-OCRv6 推理运行时，源码已 vendor 进 third_party/lwppocr
+# （上游 v1.4.0，MIT），三端统一静态链接，不再依赖 Windows 预编译 DLL。
 set(LWPPOCR_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/lwppocr)
 set(SNAPTRANS_OCR_MODELS_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/models)
+set(SNAPTRANS_HAS_OCR_RUNTIME ON)
+add_subdirectory(third_party/lwppocr)
 
 function(snaptrans_deploy_ocr_models target)
     foreach(variant tiny small medium)
-        add_custom_command(TARGET ${target} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_directory
-                    "${SNAPTRANS_OCR_MODELS_ROOT}/ppocrv6-${variant}"
-                    "$<TARGET_FILE_DIR:${target}>/models/ppocrv6-${variant}")
+        if(EXISTS "${SNAPTRANS_OCR_MODELS_ROOT}/ppocrv6-${variant}")
+            add_custom_command(TARGET ${target} POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_directory
+                        "${SNAPTRANS_OCR_MODELS_ROOT}/ppocrv6-${variant}"
+                        "$<TARGET_FILE_DIR:${target}>/models/ppocrv6-${variant}")
+        endif()
     endforeach()
+endfunction()
+
+function(snaptrans_common_options target)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /permissive- /utf-8 /Zc:__cplusplus)
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra)
+    endif()
+    if(EXISTS "${LWPPOCR_DIR}/include")
+        target_include_directories(${target} PRIVATE ${LWPPOCR_DIR}/include)
+    endif()
+    target_link_libraries(${target} PRIVATE lw_ppocr_c)
 endfunction()
 
 set(SNAPTRANS_SOURCES
@@ -56,45 +79,204 @@ set(SNAPTRANS_HEADERS
     src/desktopsprite.h
 )
 
-add_executable(SnapTrans WIN32 ${SNAPTRANS_SOURCES} ${SNAPTRANS_HEADERS})
-# 工具栏下拉箭头等小图标（由截图工具栏 QSS 引用）
+# ---- 精灵与应用图标资源 ----
+# 二进制图片以 base64 文本存放在 assets/*.b64（便于经 GitHub API 推送），
+# 构建时用 Python 解码到 build/generated；无 Python 时降级为代码绘制图标。
+find_package(Python3 COMPONENTS Interpreter QUIET)
+set(SNAPTRANS_GEN_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
+file(MAKE_DIRECTORY "${SNAPTRANS_GEN_DIR}/icons" "${SNAPTRANS_GEN_DIR}/sprite")
+set(SNAPTRANS_APP_ICONS "")
+set(SNAPTRANS_SPRITE_PNG "")
+if(Python3_Interpreter_FOUND)
+    foreach(_asset sprite-idle app-16 app-24 app-32 app-48 app-64 app-128 app-256)
+        if(_asset STREQUAL "sprite-idle")
+            set(_out "${SNAPTRANS_GEN_DIR}/sprite/sprite-idle.png")
+        else()
+            set(_out "${SNAPTRANS_GEN_DIR}/icons/${_asset}.png")
+        endif()
+        execute_process(
+            COMMAND "${Python3_EXECUTABLE}" -c
+                "import base64,sys; open(sys.argv[2],'wb').write(base64.b64decode(open(sys.argv[1]).read()))"
+                "${CMAKE_CURRENT_SOURCE_DIR}/assets/${_asset}.png.b64" "${_out}"
+            RESULT_VARIABLE _decode_result)
+        if(_decode_result EQUAL 0 AND EXISTS "${_out}")
+            if(_asset STREQUAL "sprite-idle")
+                set(SNAPTRANS_SPRITE_PNG "${_out}")
+            else()
+                list(APPEND SNAPTRANS_APP_ICONS "${_out}")
+            endif()
+        endif()
+    endforeach()
+    if(SNAPTRANS_APP_ICONS)
+        execute_process(COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/packaging/make_icons.py" ico
+            "${SNAPTRANS_GEN_DIR}/icons/app.ico" ${SNAPTRANS_APP_ICONS})
+        execute_process(COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/packaging/make_icons.py" icns
+            "${SNAPTRANS_GEN_DIR}/icons/app.icns" ${SNAPTRANS_APP_ICONS})
+    endif()
+else()
+    message(WARNING "SnapTrans: Python3 not found, sprite/app icons skipped")
+endif()
+
+set(SNAPTRANS_EXTRA_SOURCES "")
+if(WIN32 AND EXISTS "${SNAPTRANS_GEN_DIR}/icons/app.ico")
+    set(_rc "${CMAKE_CURRENT_BINARY_DIR}/snaptrans.rc")
+    file(WRITE "${_rc}" "IDI_ICON1 ICON \"${SNAPTRANS_GEN_DIR}/icons/app.ico\"\n")
+    list(APPEND SNAPTRANS_EXTRA_SOURCES "${_rc}")
+endif()
+if(APPLE AND EXISTS "${SNAPTRANS_GEN_DIR}/icons/app.icns")
+    list(APPEND SNAPTRANS_EXTRA_SOURCES "${SNAPTRANS_GEN_DIR}/icons/app.icns")
+    set_source_files_properties("${SNAPTRANS_GEN_DIR}/icons/app.icns"
+        PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
+endif()
+
+if(WIN32)
+    add_executable(SnapTrans WIN32 ${SNAPTRANS_SOURCES} ${SNAPTRANS_HEADERS}
+                   ${SNAPTRANS_EXTRA_SOURCES})
+elseif(APPLE)
+    add_executable(SnapTrans MACOSX_BUNDLE ${SNAPTRANS_SOURCES} ${SNAPTRANS_HEADERS}
+                   ${SNAPTRANS_EXTRA_SOURCES})
+    set_target_properties(SnapTrans PROPERTIES
+        MACOSX_BUNDLE_BUNDLE_NAME "SnapTrans"
+        MACOSX_BUNDLE_GUI_IDENTIFIER "com.snaptrans.app"
+        MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}")
+    if(EXISTS "${SNAPTRANS_GEN_DIR}/icons/app.icns")
+        set_target_properties(SnapTrans PROPERTIES MACOSX_BUNDLE_ICON_FILE "app.icns")
+    endif()
+else()
+    add_executable(SnapTrans ${SNAPTRANS_SOURCES} ${SNAPTRANS_HEADERS}
+                   ${SNAPTRANS_EXTRA_SOURCES})
+endif()
+
 qt_add_resources(SnapTrans "snaptrans_icons"
     PREFIX "/icons"
     BASE "resources/icons"
     FILES
         resources/icons/chevron-down.png
         resources/icons/chevron-down@2x.png)
-target_include_directories(SnapTrans PRIVATE ${LWPPOCR_DIR}/include)
-target_link_libraries(SnapTrans PRIVATE
-    Qt6::Widgets Qt6::Network Qt6::Concurrent dwmapi
-    ${LWPPOCR_DIR}/lib/lw_ppocr_c.lib)
-target_compile_definitions(SnapTrans PRIVATE LW_PPOCR_C_SHARED)
-target_compile_options(SnapTrans PRIVATE /permissive- /utf-8 /Zc:__cplusplus)
+if(SNAPTRANS_APP_ICONS)
+    qt_add_resources(SnapTrans "snaptrans_app_icons"
+        PREFIX "/icons"
+        BASE "${SNAPTRANS_GEN_DIR}/icons"
+        FILES ${SNAPTRANS_APP_ICONS})
+endif()
+if(SNAPTRANS_SPRITE_PNG)
+    qt_add_resources(SnapTrans "snaptrans_sprite"
+        PREFIX "/sprite"
+        BASE "${SNAPTRANS_GEN_DIR}/sprite"
+        FILES "${SNAPTRANS_SPRITE_PNG}")
+endif()
 
-# 运行目录补齐 lw_ppocr_c.dll 与 PP-OCRv6 模型（build 目录可直接运行/自测）
-add_custom_command(TARGET SnapTrans POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${LWPPOCR_DIR}/bin/lw_ppocr_c.dll" "$<TARGET_FILE_DIR:SnapTrans>/lw_ppocr_c.dll"
-    COMMENT "Deploy lw.PPOCR.C runtime")
+target_link_libraries(SnapTrans PRIVATE Qt6::Widgets Qt6::Network Qt6::Concurrent)
+if(WIN32)
+    target_link_libraries(SnapTrans PRIVATE dwmapi)
+elseif(APPLE)
+    target_link_libraries(SnapTrans PRIVATE "-framework Carbon")
+elseif(UNIX)
+    find_package(X11 REQUIRED)
+    target_link_libraries(SnapTrans PRIVATE X11::X11)
+endif()
+snaptrans_common_options(SnapTrans)
 snaptrans_deploy_ocr_models(SnapTrans)
 
-# 控制台自测程序：验证 OCR + 翻译链路
-add_executable(selftest selftest/selftest.cpp
-    src/ocr.cpp src/translator.cpp src/localserver.cpp src/appsettings.cpp)
-target_include_directories(selftest PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR} ${LWPPOCR_DIR}/include)
-target_link_libraries(selftest PRIVATE
-    Qt6::Gui Qt6::Network Qt6::Concurrent
-    ${LWPPOCR_DIR}/lib/lw_ppocr_c.lib)
-target_compile_definitions(selftest PRIVATE LW_PPOCR_C_SHARED)
-target_compile_options(selftest PRIVATE /permissive- /utf-8 /Zc:__cplusplus)
-add_custom_command(TARGET selftest POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${LWPPOCR_DIR}/bin/lw_ppocr_c.dll" "$<TARGET_FILE_DIR:selftest>/lw_ppocr_c.dll"
-    COMMENT "Deploy lw.PPOCR.C runtime for selftest")
-snaptrans_deploy_ocr_models(selftest)
+# 控制台自测程序：验证配置/OCR/翻译链路（隔离配置，不动真实密钥）
+if(SNAPTRANS_BUILD_SELFTEST)
+    add_executable(selftest selftest/selftest.cpp
+        src/ocr.cpp src/translator.cpp src/localserver.cpp src/appsettings.cpp)
+    target_include_directories(selftest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(selftest PRIVATE Qt6::Gui Qt6::Network Qt6::Concurrent)
+    snaptrans_common_options(selftest)
+    snaptrans_deploy_ocr_models(selftest)
+endif()
 
-# OCR 实验台（仅开发用，旧的 Windows.Media.Ocr 对比工具，不部署）
-add_executable(ocrlab selftest/ocrlab.cpp)
-target_link_libraries(ocrlab PRIVATE Qt6::Gui WindowsApp)
-target_compile_options(ocrlab PRIVATE /permissive- /utf-8 /Zc:__cplusplus)
+# OCR 实验台（仅 Windows 开发用，默认不构建）
+if(SNAPTRANS_BUILD_OCRLAB)
+    if(WIN32)
+        add_executable(ocrlab selftest/ocrlab.cpp)
+        target_link_libraries(ocrlab PRIVATE Qt6::Gui WindowsApp)
+        if(MSVC)
+            target_compile_options(ocrlab PRIVATE /permissive- /utf-8 /Zc:__cplusplus)
+        endif()
+    else()
+        message(WARNING "SnapTrans: ocrlab is Windows-only, skipped on this platform")
+    endif()
+endif()
+
+# ---------------------------------------------------------------- 安装/部署
+if(WIN32)
+    set(SNAPTRANS_INSTALL_DATA_DIR ".")
+elseif(APPLE)
+    set(SNAPTRANS_INSTALL_DATA_DIR "SnapTrans.app/Contents/Resources")
+else()
+    set(SNAPTRANS_INSTALL_DATA_DIR "${CMAKE_INSTALL_DATADIR}/snaptrans")
+endif()
+
+install(TARGETS SnapTrans
+    RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+    BUNDLE DESTINATION ".")
+
+# OCR 模型
+foreach(variant tiny small medium)
+    if(EXISTS "${SNAPTRANS_OCR_MODELS_ROOT}/ppocrv6-${variant}")
+        install(DIRECTORY "${SNAPTRANS_OCR_MODELS_ROOT}/ppocrv6-${variant}"
+                DESTINATION "${SNAPTRANS_INSTALL_DATA_DIR}/models")
+    endif()
+endforeach()
+
+
+# Qt 内置对话框中文翻译（文件对话框等）：从 Qt 安装目录取 qt_zh_CN.qm
+get_target_property(_qt_qmake Qt6::qmake IMPORTED_LOCATION)
+if(_qt_qmake)
+    execute_process(COMMAND "${_qt_qmake}" -query QT_INSTALL_TRANSLATIONS
+                    OUTPUT_VARIABLE _qt_translations_dir
+                    OUTPUT_STRIP_TRAILING_WHITESPACE)
+    foreach(_qm qt_zh_CN.qm qtbase_zh_CN.qm)
+        if(EXISTS "${_qt_translations_dir}/${_qm}")
+            install(FILES "${_qt_translations_dir}/${_qm}"
+                    DESTINATION "${SNAPTRANS_INSTALL_DATA_DIR}/translations")
+        endif()
+    endforeach()
+endif()
+
+# Linux desktop 文件 + hicolor 图标
+if(UNIX AND NOT APPLE)
+    set(_desktop "${CMAKE_CURRENT_BINARY_DIR}/snaptrans.desktop")
+    file(WRITE "${_desktop}"
+"[Desktop Entry]
+Type=Application
+Name=SnapTrans
+Comment=截图 / OCR / 翻译
+Exec=SnapTrans
+Icon=snaptrans
+Terminal=false
+Categories=Utility;
+")
+    install(FILES "${_desktop}"
+            DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
+    foreach(_icon ${SNAPTRANS_APP_ICONS})
+        get_filename_component(_name "${_icon}" NAME_WE) # app-<size>
+        string(REGEX REPLACE "^app-" "" _size "${_name}")
+        if(_size MATCHES "^[0-9]+$")
+            install(FILES "${_icon}"
+                    DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/${_size}x${_size}/apps"
+                    RENAME "snaptrans.png")
+        endif()
+    endforeach()
+endif()
+
+# Qt 运行时部署（Windows/macOS：DLL/插件/TLS 等随包）
+if((WIN32 OR APPLE) AND COMMAND qt_generate_deploy_app_script)
+    qt_generate_deploy_app_script(
+        TARGET SnapTrans
+        OUTPUT_SCRIPT _deploy_script
+        NO_UNSUPPORTED_PLATFORM_ERROR)
+    install(SCRIPT "${_deploy_script}")
+endif()
+
+# MSVC 运行库
+if(MSVC)
+    set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION "${CMAKE_INSTALL_BINDIR}")
+    include(InstallRequiredSystemLibraries)
+endif()

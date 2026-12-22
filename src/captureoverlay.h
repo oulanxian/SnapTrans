@@ -28,7 +28,10 @@ public:
         QPoint p1, p2;          // Line/Arrow/ArrowBoth：p1=按下点，p2=松开点（箭头指向 p2）
         QVector<QPoint> points; // Pen/Highlight
         QString text;
-        QPoint textPos;
+        QPoint textPos;         // 文字可见包围盒的左上角（非基线）
+        // 马赛克渲染缓存：同一物理矩形重复绘制时免于每帧全量重算
+        mutable QImage mosaicCache;
+        mutable QRect mosaicCacheRect; // 缓存对应的物理矩形
     };
 
     enum class Tool { Select, Rect, Ellipse, Line, Arrow, ArrowBoth, Pen, Highlight, Mosaic, Text };
@@ -73,7 +76,7 @@ private:
     void updateUndoButtons();
 
     // --- 选区 ---
-    void setSelected(const QRect& r);
+    void setSelected(const QRect& r, bool clearAnnos = false);
     void finish();
     int handleAt(const QPoint& p) const;
     QRect detectWindowRect() const;
@@ -82,18 +85,28 @@ private:
     void drawMagnifier(QPainter& p) const;
     void drawHint(QPainter& p) const;
     QRect toPhysical(const QRect& logical) const;
+    QPoint clampToScreen(const QPoint& p) const;   // 钳制到本屏逻辑坐标范围
+    QRect clampMoveToScreen(const QRect& r) const; // 移动时整框钳制屏内（保尺寸）
     QRect normalizedSel() const { return m_sel.normalized(); }
 
     // --- 标注 ---
     void drawAnno(QPainter& p, const AnnoItem& a) const;
     QRect annoBounding(const AnnoItem& a) const;
     int hitAnno(const QPoint& p) const;                   // 命中的标注索引
+    bool annoHit(const AnnoItem& a, const QPoint& p) const; // 精确命中（非包围盒）
+    void updateActiveAnno(const QPoint& pos);   // 绘制中更新活动标注（钳制选区内）
+    void moveSelectionTo(const QPoint& pos);    // 移动选区（标注同步平移）
+    void resizeSelectionTo(const QPoint& pos);  // 手柄缩放（拖过对边自动翻转）
+    QPoint clampedAnnoDelta(const QPoint& delta) const; // 移动标注时钳制在选区内
     void startTextEdit(const QPoint& at);
     void commitTextEdit();
     void setTool(Tool t);
     void setGroupTool(Tool t);
     void syncToolButtons();
     void pushUndo();
+    void pushUndoSnapshot(const QList<AnnoItem>& snapshot);
+    void trimUndoStacks();
+    void translateUndoStacks(const QPoint& d); // 选区移动后撤销栈同步平移
     void undoAnno();
     void redoAnno();
     static int fontPxFor(int w);
@@ -109,6 +122,9 @@ private:
     QPoint m_pressGlobal;
     QRect m_sel;             // 选区（逻辑坐标）
     QRect m_startSel;        // 移动/缩放起始选区
+    QList<AnnoItem> m_startAnnos; // 移动选区起始标注快照（标注随选区平移）
+    QRect m_prevSel;         // 重新框选前的选区（Esc/单击落空时恢复）
+    bool m_hasPrevSel = false;
     int m_handle = -1;       // 正在拖拽的手柄索引 0..7
     QRect m_windowRect;      // Idle 状态下光标处窗口
     QPointF m_cursorLocal;
@@ -128,6 +144,8 @@ private:
     QPoint m_hitAnnoOffset;
     QPoint m_pendingTextPos;
     QLineEdit* m_textEdit = nullptr;
+    bool m_finished = false; // finish() 防重入（信号只发一次）
+    bool m_saving = false;   // 保存对话框防重入
 
     QWidget* m_toolbar = nullptr; // 容器（单行）
     QToolButton* m_colorBtn = nullptr;

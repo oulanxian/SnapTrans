@@ -15,14 +15,16 @@ struct OcrResult
 {
     bool ok = false;
     QString error;
-    QString lang;               // 根据识别结果推测的 BCP-47 语言，如 zh-Hans-CN / en
+    QString lang;               // 根据识别结果推测的 BCP-47 语言，如 zh-Hans-CN / en / ja / ko / ru
     QList<OcrLine> lines;
     QString joined() const;     // 按行拼接
 };
 
-// 本地 PP-OCRv6 推理（lw.PPOCR.C，纯 C 运行时 + PP-OCRv6 Tiny / Small / Medium 模型，离线）
+// 本地 PP-OCRv6 推理（Tiny / Small / Medium 模型，离线）：
+// 三端统一静态链接 vendor 的 lw.PPOCR.C，全平台直接调用 lw C API。
 // 模型目录：<exe>/models/ppocrv6-<tier>（也支持上级目录，便于在 build 目录直接运行；
-// 兼容旧目录 models/ppocrv6 作为 Small 模型）
+// 兼容旧目录 models/ppocrv6 作为 Small 模型；不查找当前工作目录，除非设置
+// 环境变量 SNAPTRANS_ALLOW_CWD_MODELS=1）
 class OcrEngine
 {
 public:
@@ -36,11 +38,12 @@ public:
     static QString accuracyTip();
 
     // 模型等级："tiny" | "small" | "medium"（默认 "small"，无效值回退 small）
-    // 切换后释放旧模型，下一次识别时加载新模型；线程安全
+    // 切换不阻塞调用线程：识别进行中时在本次识别结束后释放旧模型，
+    // 下一次识别加载新模型；线程安全
     static void setModelVariant(const QString& variant);
     static QString modelVariant();          // 当前配置的等级（已规范化）
     static QString modelDisplayName();      // 如 "PP-OCRv6 Small"
 
-    // 实际使用的模型目录（找不到时为空）
+    // 实际使用的模型目录（找不到时为空）；不被正在进行的识别阻塞
     static QString modelDir();
 };

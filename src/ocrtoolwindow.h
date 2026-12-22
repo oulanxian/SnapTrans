@@ -22,12 +22,14 @@ public:
 
 protected:
     void dragEnterEvent(QDragEnterEvent* e) override;
+    void dragLeaveEvent(QDragLeaveEvent* e) override;
     void dropEvent(QDropEvent* e) override;
     void keyPressEvent(QKeyEvent* e) override;
     void resizeEvent(QResizeEvent* e) override;
 
 private:
-    void startOcr();
+    void startOcr(bool force = false); // force：新图片替换时允许 supersede 在途识别
+    void updateBusyUi();
     void openFileDialog();
     void copyText();
     void exportText();
@@ -38,6 +40,8 @@ private:
     static QImage imageFromMime(const QMimeData* md);
 
     QImage m_image;
+    QImage m_previewImage;   // 降采样预览图（大图 resize 不再全图缩放）
+    QSize m_previewSize;     // 上次预览缩放尺寸，避免重复缩放
     QString m_sourceLabel;
     QLabel* m_subtitle = nullptr;
     QLabel* m_badge = nullptr;
@@ -48,6 +52,10 @@ private:
     QPushButton* m_copyBtn = nullptr;
     QPushButton* m_exportBtn = nullptr;
     QPushButton* m_reOcrBtn = nullptr;
+    QPushButton* m_pasteBtn = nullptr;
+    QPushButton* m_openBtn = nullptr;
+    QPushButton* m_clearBtn = nullptr;
+    bool m_busy = false;
     QLabel* m_status = nullptr;
     int m_requestId = 0;   // 只接受最新一次识别请求的结果
 };

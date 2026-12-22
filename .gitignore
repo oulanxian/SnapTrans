@@ -1,12 +1,25 @@
 # 构建输出与部署目录
 /build/
+/build-*/
+/cmake-build-*/
 /dist/
+/out/
+*.user
+.qt/
 
-# 大型本地翻译模型（体积大，不纳入版本库）
+# 大型本地翻译模型与运行时（体积大，不纳入版本库）
 /models/*.gguf
 /models/*.bin
+/llama/
 
-# 运行期生成文件
+# 运行期生成文件（含密钥，勿提交）
 *.log
+log.txt
+log.*.txt
 config.ini
+config_*.ini
 backups/
+
+# 系统杂项
+.DS_Store
+Thumbs.db

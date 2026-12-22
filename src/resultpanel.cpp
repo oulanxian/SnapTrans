@@ -19,12 +19,17 @@
 #include <QScreen>
 #include <QShortcut>
 #include <QSplitter>
+#include <QStyle>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <QtConcurrent>
 
 namespace {
 
-// 把窗口放在 atGlobal 附近，并保证完整落在屏幕可用区域内
+constexpr int kMaxTranslateChars = 5000;
+
+// 把窗口放在 atGlobal 附近，并保证含标题栏/边框完整落在屏幕可用区域内；
+// 小屏下先把窗口（及最小尺寸）钳制到可用区域内
 void placeOnScreen(QWidget* w, const QPoint& atGlobal)
 {
     QScreen* sc = QGuiApplication::screenAt(atGlobal);
@@ -33,15 +38,17 @@ void placeOnScreen(QWidget* w, const QPoint& atGlobal)
     if (!sc)
         return;
     const QRect avail = sc->availableGeometry();
+    const int frameW = w->style()->pixelMetric(QStyle::PM_DefaultFrameWidth, nullptr, w);
+    const int titleH = w->style()->pixelMetric(QStyle::PM_TitleBarHeight, nullptr, w);
+    const int maxW = qMax(280, avail.width() - frameW * 2);
+    const int maxH = qMax(240, avail.height() - titleH - frameW);
+    w->setMinimumSize(qMin(w->minimumWidth(), maxW), qMin(w->minimumHeight(), maxH));
+    w->resize(qMin(w->width(), maxW), qMin(w->height(), maxH));
     QPoint pos = atGlobal;
-    if (pos.x() + w->width() > avail.right() + 1)
-        pos.setX(avail.right() + 1 - w->width());
-    if (pos.y() + w->height() > avail.bottom() + 1)
-        pos.setY(avail.bottom() + 1 - w->height());
-    if (pos.x() < avail.left())
-        pos.setX(avail.left());
-    if (pos.y() < avail.top())
-        pos.setY(avail.top());
+    pos.setX(qBound(avail.left() + frameW, pos.x(),
+                    qMax(avail.left() + frameW, avail.right() + 1 - frameW - w->width())));
+    pos.setY(qBound(avail.top() + titleH, pos.y(),
+                    qMax(avail.top() + titleH, avail.bottom() + 1 - frameW - w->height())));
     w->move(pos);
 }
 
@@ -135,6 +142,8 @@ OcrResultPanel::OcrResultPanel(const QImage& image, const QPoint& atGlobal, QWid
     connect(m_exportBtn, &QPushButton::clicked, this, &OcrResultPanel::exportText);
     connect(closeBtn, &QPushButton::clicked, this, &QWidget::close);
     connect(m_text, &QPlainTextEdit::textChanged, this, [this] {
+        if (m_busy)
+            m_userEdited = true; // 识别中手动编辑/清空，结果回来不覆盖
         const QString t = m_text->toPlainText();
         const bool has = !t.trimmed().isEmpty();
         m_copyBtn->setEnabled(has);
@@ -164,6 +173,10 @@ void OcrResultPanel::startOcr()
             setStatus(QStringLiteral("OCR 失败：%1").arg(r.error), true);
             return;
         }
+        if (m_userEdited) {
+            setStatus(QStringLiteral("识别完成，但你已编辑文本，未覆盖你的修改"));
+            return;
+        }
         m_text->setPlainText(r.joined());
         const QString tip = OcrEngine::accuracyTip();
         m_status->setToolTip(tip);
@@ -181,7 +194,7 @@ void OcrResultPanel::startOcr()
 void OcrResultPanel::copyText()
 {
     const QString text = m_text->toPlainText();
-    if (text.isEmpty()) {
+    if (text.trimmed().isEmpty()) {
         setStatus(QStringLiteral("没有可复制的文字"), true);
         return;
     }
@@ -192,6 +205,10 @@ void OcrResultPanel::copyText()
 void OcrResultPanel::exportText()
 {
     const QString text = m_text->toPlainText();
+    if (text.trimmed().isEmpty()) { // Ctrl+S 绕过按钮禁用时也不导出空文件
+        setStatus(QStringLiteral("没有可导出的文字"), true);
+        return;
+    }
     const QString name = QStringLiteral("OCR_%1.txt")
                              .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd_HHmmss")));
     QString err;
@@ -222,7 +239,7 @@ TranslateResultPanel::TranslateResultPanel(const QImage& image, const AppSetting
                                            const QPoint& atGlobal, QWidget* parent)
     : QWidget(parent, Qt::Tool | Qt::WindowStaysOnTopHint)
     , m_image(image)
-    , m_settings(*settings)
+    , m_settings(settings ? *settings : AppSettings()) // settings 判空：用默认配置兜底
 {
     setAttribute(Qt::WA_DeleteOnClose);
     setProperty("appWindow", true);
@@ -346,15 +363,46 @@ TranslateResultPanel::TranslateResultPanel(const QImage& image, const AppSetting
     connect(m_copyOrigBtn, &QPushButton::clicked, this, &TranslateResultPanel::copyOriginal);
     connect(m_copyTransBtn, &QPushButton::clicked, this, &TranslateResultPanel::copyTranslated);
     connect(closeBtn, &QPushButton::clicked, this, &QWidget::close);
-    connect(m_target, &QComboBox::currentIndexChanged, this, [this] {
+    m_debounce = new QTimer(this);
+    m_debounce->setSingleShot(true);
+    m_debounce->setInterval(700);
+    connect(m_debounce, &QTimer::timeout, this, [this] {
         if (!m_ocrBusy && !m_orig->toPlainText().trimmed().isEmpty())
             retranslate();
+    });
+    connect(m_target, &QComboBox::currentIndexChanged, this, [this] {
+        if (m_ocrBusy || m_orig->toPlainText().trimmed().isEmpty())
+            return;
+        if (m_transBusy) {
+            m_pendingRetranslate = true; // 不吞切换：完成后按新目标语言重译
+            setStatus(QStringLiteral("目标语言已切换为 %1，当前翻译完成后自动重译")
+                          .arg(Translator::langDisplayName(m_target->currentData().toString())));
+            return;
+        }
+        retranslate();
     });
     connect(m_orig, &QPlainTextEdit::textChanged, this, [this] {
         const QString t = m_orig->toPlainText();
         m_copyOrigBtn->setEnabled(!t.trimmed().isEmpty());
         m_srcCount->setText(lineCharStats(t));
+        if (m_settingText)
+            return;
+        m_ocrLang.clear(); // 编辑原文后不再沿用旧 OCR 语言作源语言
+        if (t.trimmed().isEmpty()) {
+            cancelTranslate();
+            m_trans->clear();
+            m_dstCount->setText(QStringLiteral("0 字"));
+            m_copyTransBtn->setEnabled(false);
+            return;
+        }
+        if (!m_ocrBusy)
+            m_debounce->start(); // 改原文防抖自动重译
     });
+    for (const Qt::Key key : {Qt::Key_Return, Qt::Key_Enter}) { // 含小键盘 Enter
+        auto* sc = new QShortcut(QKeySequence(Qt::CTRL | key), this);
+        sc->setContext(Qt::WidgetWithChildrenShortcut);
+        connect(sc, &QShortcut::activated, this, &TranslateResultPanel::retranslate);
+    }
 
     m_translator = new Translator(m_settings.translator, m_settings.deeplKey,
                                   m_settings.baiduAppId, m_settings.baiduKey,
@@ -362,22 +410,43 @@ TranslateResultPanel::TranslateResultPanel(const QImage& image, const AppSetting
     m_translator->setProxy(m_settings.proxyMode, m_settings.proxyHost, m_settings.proxyPort);
     connect(m_translator, &Translator::translated, this,
             [this](const QString& src, const QString& text) {
+                if (!m_transBusy)
+                    return; // 已取消的旧请求
+                if (m_orig->toPlainText().trimmed() != m_requestText) {
+                    setBusy(false); // 输入已变化，丢弃旧结果（防抖会重译）
+                    m_pendingRetranslate = false;
+                    return;
+                }
                 setBusy(false);
                 m_trans->setPlainText(text);
                 m_dstCount->setText(QStringLiteral("%1 字").arg(text.size()));
                 m_copyTransBtn->setEnabled(!text.isEmpty());
-                QString dst = m_target->currentData().toString();
+                QString dst = m_requestTarget; // 状态行用请求时目标语言
                 if (Translator::normalizeLang(src) == Translator::normalizeLang(dst))
-                    dst = m_settings.fallbackLang;
+                    dst = m_requestFallback;
                 setStatus(QStringLiteral("已翻译：%1 → %2 · 引擎：%3 · 译文 %4 字")
                               .arg(Translator::langDisplayName(src),
                                    Translator::langDisplayName(dst),
                                    Translator::displayName(m_settings.translator))
                               .arg(text.size()));
+                if (m_pendingRetranslate) {
+                    m_pendingRetranslate = false;
+                    if (!m_orig->toPlainText().trimmed().isEmpty())
+                        retranslate();
+                }
             });
     connect(m_translator, &Translator::failed, this, [this](const QString& err) {
+        if (!m_transBusy)
+            return;
         setBusy(false);
         m_copyTransBtn->setEnabled(false);
+        if (m_pendingRetranslate) {
+            m_pendingRetranslate = false;
+            if (!m_orig->toPlainText().trimmed().isEmpty()) {
+                retranslate();
+                return;
+            }
+        }
         setStatus(err, true);
     });
 
@@ -401,11 +470,16 @@ void TranslateResultPanel::startOcr()
             return;
         }
         m_ocrLang = r.lang;
+        m_settingText = true;
         m_orig->setPlainText(r.joined());
+        m_settingText = false;
         const QString tip = OcrEngine::accuracyTip();
         m_status->setToolTip(tip);
         const QString tipLine = tip.isEmpty() ? QString() : QStringLiteral("\n") + tip;
         if (r.lines.isEmpty()) {
+            m_trans->clear();
+            m_dstCount->setText(QStringLiteral("0 字"));
+            m_copyTransBtn->setEnabled(false);
             setStatus(QStringLiteral("没有识别到文字（识别语言：%1）%2").arg(r.lang, tipLine));
             return;
         }
@@ -416,24 +490,57 @@ void TranslateResultPanel::startOcr()
 
 void TranslateResultPanel::setBusy(bool busy)
 {
+    m_transBusy = busy;
     m_reBtn->setEnabled(!busy);
     m_reBtn->setText(busy ? QStringLiteral("翻译中…") : QStringLiteral("重新翻译"));
+    if (busy)
+        m_copyTransBtn->setEnabled(false);
+}
+
+void TranslateResultPanel::cancelTranslate()
+{
+    if (m_debounce)
+        m_debounce->stop();
+    m_pendingRetranslate = false;
+    if (m_translator)
+        m_translator->cancel();
+    setBusy(false);
 }
 
 void TranslateResultPanel::retranslate()
 {
     const QString text = m_orig->toPlainText().trimmed();
     if (text.isEmpty()) {
+        cancelTranslate();
+        m_trans->clear(); // 清空原文时旧译文一并清掉
+        m_dstCount->setText(QStringLiteral("0 字"));
+        m_copyTransBtn->setEnabled(false);
         if (!m_ocrBusy)
             setStatus(QStringLiteral("没有可翻译的文字"), true);
         return;
     }
+    if (text.size() > kMaxTranslateChars) { // 面板同样受 5000 字上限约束
+        cancelTranslate();
+        m_trans->clear();
+        m_dstCount->setText(QStringLiteral("0 字"));
+        m_copyTransBtn->setEnabled(false);
+        setStatus(QStringLiteral("文字过长（%1 字），单次翻译请控制在 %2 字以内")
+                      .arg(text.size()).arg(kMaxTranslateChars), true);
+        return;
+    }
+    if (m_transBusy)
+        cancelTranslate(); // 最新请求优先，先取消在途
+    if (m_debounce)
+        m_debounce->stop();
     QString target = m_target->currentData().toString();
     // 识别语言与目标相同 → 用备用目标
     if (!m_ocrLang.isEmpty()
         && Translator::normalizeLang(m_ocrLang) == Translator::normalizeLang(target)) {
         target = m_settings.fallbackLang;
     }
+    m_requestText = text;
+    m_requestTarget = target;
+    m_requestFallback = m_settings.fallbackLang;
     m_trans->clear();
     m_dstCount->setText(QStringLiteral("0 字"));
     m_copyTransBtn->setEnabled(false);
@@ -457,7 +564,7 @@ void TranslateResultPanel::copyOriginal()
 void TranslateResultPanel::copyTranslated()
 {
     const QString text = m_trans->toPlainText();
-    if (text.isEmpty()) {
+    if (text.trimmed().isEmpty()) {
         setStatus(QStringLiteral("还没有译文可复制"), true);
         return;
     }

@@ -8,6 +8,7 @@
 #include <QClipboard>
 #include <QComboBox>
 #include <QContextMenuEvent>
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
 #include <QEnterEvent>
@@ -17,18 +18,23 @@
 #include <QGraphicsDropShadowEffect>
 #include <QGuiApplication>
 #include <QHBoxLayout>
+#include <QHideEvent>
+#include <QIcon>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLinearGradient>
+#include <QListWidget>
 #include <QMenu>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QRadialGradient>
 #include <QScreen>
 #include <QShortcut>
+#include <QShowEvent>
 #include <QSignalBlocker>
 #include <QStackedWidget>
 #include <QTextCursor>
@@ -41,10 +47,12 @@
 
 namespace {
 
-constexpr int kFaceSize = 104;
-constexpr int kPanelWidth = 408;
-constexpr int kPanelHeight = 568;
+constexpr int kFaceWidth = 100;
+constexpr int kFaceHeight = 128;
+constexpr int kPanelWidth = 340;
+constexpr int kPanelHeight = 460;
 constexpr int kMaxTranslateChars = 5000;
+constexpr int kHistoryMax = 8;
 
 QString lineCharStats(const QString& t)
 {
@@ -56,6 +64,21 @@ QString lineCharStats(const QString& t)
 QString charStats(const QString& t)
 {
     return QStringLiteral("%1 字").arg(t.size());
+}
+
+QString shortModelName()
+{
+    QString name = OcrEngine::modelDisplayName();
+    name.remove(QStringLiteral("PP-OCRv6 "));
+    return name;
+}
+
+QString oneLine(const QString& t)
+{
+    QString s = t.simplified();
+    if (s.size() > 42)
+        s = s.left(42) + QStringLiteral("…");
+    return s;
 }
 
 QImage imageFromClipboard()
@@ -81,6 +104,142 @@ QImage imageFromClipboard()
     return {};
 }
 
+// 定版精灵图：优先内嵌资源；资源未注册时回退到程序目录旁的同名文件（便于本地调试）
+QPixmap loadSpritePixmap()
+{
+    QPixmap pm(QStringLiteral(":/sprite/sprite-idle.png"));
+    if (!pm.isNull())
+        return pm;
+    const QString appDir = QCoreApplication::applicationDirPath();
+    const QStringList candidates = {
+        appDir + QStringLiteral("/resources/sprite/sprite-idle.png"),
+        appDir + QStringLiteral("/../resources/sprite/sprite-idle.png"),
+        QDir::currentPath() + QStringLiteral("/resources/sprite/sprite-idle.png"),
+    };
+    for (const QString& path : candidates) {
+        if (pm.load(path))
+            return pm;
+    }
+    return {};
+}
+
+// 小窗顶部头像：同一精灵图裁切头部，圆形遮罩 + 浅蓝底
+QPixmap makeAvatar(const QPixmap& sprite, int size)
+{
+    QPixmap out(size * 2, size * 2);
+    out.fill(Qt::transparent);
+    QPainter p(&out);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+    QPainterPath clip;
+    clip.addEllipse(out.rect());
+    p.setClipPath(clip);
+    p.fillRect(out.rect(), QColor(0xE3, 0xF1, 0xF8));
+    if (!sprite.isNull()) {
+        // 头部（含龙角与耳饰）在原图左上区域
+        const qreal sx = sprite.width() / 1247.0;
+        const qreal sy = sprite.height() / 1598.0;
+        const QRect head(qRound(30 * sx), qRound(10 * sy), qRound(880 * sx), qRound(880 * sy));
+        p.drawPixmap(out.rect(), sprite, head.intersected(sprite.rect()));
+    }
+    p.setClipping(false);
+    p.setPen(QPen(QColor(0xB9, 0xD9, 0xEA), 2.0));
+    p.setBrush(Qt::NoBrush);
+    p.drawEllipse(out.rect().adjusted(1, 1, -1, -1));
+    out.setDevicePixelRatio(2.0);
+    return out;
+}
+
+// ---------------------------------------------------------------- 线性图标
+// 统一线宽、圆角端点的蓝青线性图标（QPainter 绘制，2 倍图保证高 DPI 清晰）
+enum class IconKind { Scan, Camera, Clipboard, Copy, Download, Trash, Globe, Gear, ChevronDown };
+
+QIcon lineIcon(IconKind kind, const QColor& color = QColor(0x2E, 0x7F, 0xA8))
+{
+    QPixmap pm(40, 40);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    QPen pen(color, 3.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+    p.setPen(pen);
+    p.setBrush(Qt::NoBrush);
+    switch (kind) {
+    case IconKind::Scan:
+        p.drawLine(QPointF(6, 14), QPointF(6, 6));
+        p.drawLine(QPointF(6, 6), QPointF(14, 6));
+        p.drawLine(QPointF(26, 6), QPointF(34, 6));
+        p.drawLine(QPointF(34, 6), QPointF(34, 14));
+        p.drawLine(QPointF(34, 26), QPointF(34, 34));
+        p.drawLine(QPointF(34, 34), QPointF(26, 34));
+        p.drawLine(QPointF(14, 34), QPointF(6, 34));
+        p.drawLine(QPointF(6, 34), QPointF(6, 26));
+        p.drawLine(QPointF(11, 20), QPointF(29, 20));
+        break;
+    case IconKind::Camera:
+        p.drawRoundedRect(QRectF(5, 12, 30, 20), 4, 4);
+        p.drawLine(QPointF(14, 12), QPointF(17, 7));
+        p.drawLine(QPointF(17, 7), QPointF(23, 7));
+        p.drawLine(QPointF(23, 7), QPointF(26, 12));
+        p.drawEllipse(QPointF(20, 22), 5.5, 5.5);
+        break;
+    case IconKind::Clipboard:
+        p.drawRoundedRect(QRectF(9, 7, 22, 28), 4, 4);
+        p.drawRoundedRect(QRectF(15, 4, 10, 7), 3, 3);
+        p.drawLine(QPointF(15, 19), QPointF(25, 19));
+        p.drawLine(QPointF(15, 25), QPointF(22, 25));
+        break;
+    case IconKind::Copy:
+        p.drawRoundedRect(QRectF(13, 13, 20, 22), 4, 4);
+        p.drawLine(QPointF(27, 13), QPointF(27, 9));
+        p.drawLine(QPointF(27, 5), QPointF(11, 5));
+        p.drawLine(QPointF(7, 9), QPointF(7, 27));
+        break;
+    case IconKind::Download:
+        p.drawLine(QPointF(20, 6), QPointF(20, 24));
+        p.drawLine(QPointF(12, 17), QPointF(20, 25));
+        p.drawLine(QPointF(28, 17), QPointF(20, 25));
+        p.drawLine(QPointF(7, 29), QPointF(7, 34));
+        p.drawLine(QPointF(7, 34), QPointF(33, 34));
+        p.drawLine(QPointF(33, 34), QPointF(33, 29));
+        break;
+    case IconKind::Trash:
+        p.drawLine(QPointF(7, 11), QPointF(33, 11));
+        p.drawLine(QPointF(15, 11), QPointF(15, 7));
+        p.drawLine(QPointF(15, 7), QPointF(25, 7));
+        p.drawLine(QPointF(25, 7), QPointF(25, 11));
+        p.drawLine(QPointF(11, 11), QPointF(13, 33));
+        p.drawLine(QPointF(13, 33), QPointF(27, 33));
+        p.drawLine(QPointF(27, 33), QPointF(29, 11));
+        p.drawLine(QPointF(20, 17), QPointF(20, 27));
+        break;
+    case IconKind::Globe:
+        p.drawEllipse(QPointF(20, 20), 14, 14);
+        p.drawEllipse(QPointF(20, 20), 6.5, 14);
+        p.drawLine(QPointF(6.5, 20), QPointF(33.5, 20));
+        break;
+    case IconKind::Gear:
+        p.drawEllipse(QPointF(20, 20), 6, 6);
+        for (int i = 0; i < 8; ++i) {
+            const qreal a = i * 3.141592653589793 / 4.0;
+            p.drawLine(QPointF(20 + std::cos(a) * 10.5, 20 + std::sin(a) * 10.5),
+                       QPointF(20 + std::cos(a) * 14.5, 20 + std::sin(a) * 14.5));
+        }
+        break;
+    case IconKind::ChevronDown:
+        p.drawLine(QPointF(10, 15), QPointF(20, 25));
+        p.drawLine(QPointF(20, 25), QPointF(30, 15));
+        break;
+    }
+    pm.setDevicePixelRatio(2.0);
+    return QIcon(pm);
+}
+
+void withIcon(QPushButton* btn, IconKind kind, bool onPrimary = false)
+{
+    btn->setIcon(lineIcon(kind, onPrimary ? QColor(Qt::white) : QColor(0x2E, 0x7F, 0xA8)));
+    btn->setIconSize(QSize(16, 16));
+}
+
 } // namespace
 
 DesktopSprite::DesktopSprite(const AppSettings* settings, QWidget* parent)
@@ -94,22 +253,43 @@ DesktopSprite::DesktopSprite(const AppSettings* settings, QWidget* parent)
     setAccessibleName(QStringLiteral("SnapTrans 桌面精灵"));
     setToolTip(QStringLiteral("SnapTrans 精灵\n左键单击打开 / 收起小窗，拖动可移动位置，右键更多操作"));
     setCursor(Qt::PointingHandCursor);
-    setFixedSize(kFaceSize, kFaceSize);
+    setFixedSize(kFaceWidth, kFaceHeight);
+
+    const QPixmap full = loadSpritePixmap();
+    if (!full.isNull())
+        m_sprite = full.scaledToHeight(384, Qt::SmoothTransformation);
+
+    m_debounce = new QTimer(this);
+    m_debounce->setSingleShot(true);
+    m_debounce->setInterval(700);
+    connect(m_debounce, &QTimer::timeout, this, [this] {
+        if (!m_src->toPlainText().trimmed().isEmpty())
+            startTranslate();
+    });
 
     buildPanel();
     refreshSettings();
     updateOcrStats();
     updateTranslateCounts();
     updateBusyUi();
+    refreshHistoryLists();
     showMode(Mode::Ocr);
 
+    // 动画定时器只在精灵可见时运行（见 showEvent/hideEvent），隐藏时不费电
     m_animTimer = new QTimer(this);
     m_animTimer->setInterval(50);
     connect(m_animTimer, &QTimer::timeout, this, [this] {
         ++m_frames;
         update();
     });
-    m_animTimer->start();
+    m_feedbackTimer = new QTimer(this);
+    m_feedbackTimer->setSingleShot(true);
+    m_feedbackTimer->setInterval(1900);
+    connect(m_feedbackTimer, &QTimer::timeout, this, [this] {
+        m_feedbackKind = 0;
+        m_feedbackText.clear();
+        update();
+    });
 
     placeDefault();
 }
@@ -124,49 +304,96 @@ void DesktopSprite::buildPanel()
     m_panel->setAttribute(Qt::WA_TranslucentBackground);
     m_panel->setWindowTitle(QStringLiteral("SnapTrans 精灵小窗"));
     m_panel->setAccessibleName(QStringLiteral("SnapTrans 精灵小窗"));
-    m_panel->setFixedSize(kPanelWidth, kPanelHeight);
+    m_panel->resize(kPanelWidth, kPanelHeight);
 
     auto* outer = new QVBoxLayout(m_panel);
-    outer->setContentsMargins(12, 10, 12, 14);
+    outer->setContentsMargins(10, 8, 10, 12);
     outer->setSpacing(0);
 
     auto* card = new QFrame(m_panel);
     card->setObjectName(QStringLiteral("spritePanel"));
+    // 浅蓝青氛围 + 素净卡片（不高饱和）；仅作用于小窗子树
+    card->setStyleSheet(QStringLiteral(
+        "QFrame#spritePanel{background:qlineargradient(x1:0,y1:0,x2:1,y2:1,"
+        "stop:0 #F3F9FC,stop:1 #ECF6F5);border:1px solid #CFE2EC;border-radius:16px;}"
+        "QFrame#spritePanel QPlainTextEdit{background:#FFFFFF;border:1px solid #DCE8F0;"
+        "border-radius:9px;padding:6px;}"
+        "QFrame#spritePanel QPlainTextEdit:focus{border:1px solid #4FA8C9;}"
+        "QFrame#spritePanel QPushButton{background:#FFFFFF;border:1px solid #D3E2EC;"
+        "border-radius:8px;padding:4px 10px;color:#2B3A47;}"
+        "QFrame#spritePanel QPushButton:hover{background:#EDF6FA;border-color:#9CC8DC;color:#1E6E8C;}"
+        "QFrame#spritePanel QPushButton:disabled{background:#F2F6F8;border-color:#E2EBF0;color:#A9B8C2;}"
+        "QFrame#spritePanel QPushButton[variant=\"primary\"]{background:#3E9BC4;border-color:#3E9BC4;"
+        "color:#FFFFFF;font-weight:600;}"
+        "QFrame#spritePanel QPushButton[variant=\"primary\"]:hover{background:#3489B0;color:#FFFFFF;}"
+        "QFrame#spritePanel QPushButton[variant=\"primary\"]:disabled{background:#B9D9E8;"
+        "border-color:#B9D9E8;color:#FFFFFF;}"
+        "QFrame#spritePanel QPushButton[variant=\"ghost\"]{background:transparent;border-color:transparent;"
+        "color:#5E7484;}"
+        "QFrame#spritePanel QPushButton[variant=\"ghost\"]:hover{background:#E2EFF5;color:#1E6E8C;}"
+        "QFrame#spritePanel QPushButton[segment=\"true\"]{background:#E1EEF4;border:1px solid transparent;"
+        "color:#5E7484;padding:5px 10px;font-weight:600;}"
+        "QFrame#spritePanel QPushButton[segment=\"true\"]:checked{background:#FFFFFF;"
+        "border:1px solid #9CC8DC;color:#1E6E8C;}"
+        "QFrame#spritePanel QListWidget{background:#FFFFFF;border:1px solid #DCE8F0;border-radius:9px;"
+        "padding:3px;outline:0;}"
+        "QFrame#spritePanel QListWidget::item{padding:3px 6px;border-radius:5px;color:#3A4A57;}"
+        "QFrame#spritePanel QListWidget::item:hover{background:#EDF6FA;}"
+        "QFrame#spritePanel QListWidget::item:selected{background:#DDEEF6;color:#1E6E8C;}"
+        "QFrame#spritePanel QLabel[role=\"badge\"]{color:#1E6E8C;background:#E0F0F6;"
+        "border:1px solid #C4DFEC;}"));
     auto* shadow = new QGraphicsDropShadowEffect(card);
-    shadow->setBlurRadius(26);
+    shadow->setBlurRadius(24);
     shadow->setOffset(0, 6);
-    shadow->setColor(QColor(22, 46, 90, 70));
+    shadow->setColor(QColor(30, 80, 110, 65));
     card->setGraphicsEffect(shadow);
     outer->addWidget(card);
 
     auto* lay = new QVBoxLayout(card);
-    lay->setContentsMargins(14, 12, 14, 12);
-    lay->setSpacing(8);
+    lay->setContentsMargins(12, 9, 12, 9);
+    lay->setSpacing(6);
 
-    // ---------------- 标题区 ----------------
+    // ---------------- 标题区：头像 + 名称/状态行 ----------------
     auto* head = new QHBoxLayout;
-    head->setSpacing(8);
+    head->setSpacing(9);
+    auto* avatar = new QLabel(card);
+    avatar->setPixmap(makeAvatar(loadSpritePixmap(), 40));
+    avatar->setFixedSize(40, 40);
+    head->addWidget(avatar, 0, Qt::AlignVCenter);
+    auto* titles = new QVBoxLayout;
+    titles->setSpacing(1);
     auto* title = new QLabel(QStringLiteral("SnapTrans 精灵"), card);
     title->setProperty("role", "panelTitle");
-    head->addWidget(title);
-    head->addStretch(1);
-    auto* settingsBtn = UiStyle::ghostButton(QStringLiteral("设置"), card);
+    titles->addWidget(title);
+    m_headerStatus = UiStyle::muted(QString(), card);
+    m_headerStatus->setWordWrap(true);
+    titles->addWidget(m_headerStatus);
+    head->addLayout(titles, 1);
+    auto* settingsBtn = UiStyle::ghostButton(QString(), card);
+    withIcon(settingsBtn, IconKind::Gear);
+    settingsBtn->setFixedWidth(34);
+    settingsBtn->setAccessibleName(QStringLiteral("设置"));
     settingsBtn->setToolTip(QStringLiteral("打开 SnapTrans 设置（OCR 模型、翻译引擎、桌面精灵开关等）"));
-    auto* collapseBtn = UiStyle::ghostButton(QStringLiteral("收起"), card);
+    auto* collapseBtn = UiStyle::ghostButton(QString(), card);
+    withIcon(collapseBtn, IconKind::ChevronDown);
+    collapseBtn->setFixedWidth(34);
+    collapseBtn->setAccessibleName(QStringLiteral("收起小窗"));
     collapseBtn->setToolTip(QStringLiteral("收起小窗，精灵仍留在桌面（Esc）"));
-    head->addWidget(settingsBtn);
-    head->addWidget(collapseBtn);
+    head->addWidget(settingsBtn, 0, Qt::AlignVCenter);
+    head->addWidget(collapseBtn, 0, Qt::AlignVCenter);
     lay->addLayout(head);
 
     // ---------------- 模式切换 ----------------
     auto* segRow = new QHBoxLayout;
     segRow->setSpacing(6);
     m_ocrTabBtn = new QPushButton(QStringLiteral("OCR 文字提取"), card);
+    withIcon(m_ocrTabBtn, IconKind::Scan);
     m_ocrTabBtn->setProperty("segment", true);
     m_ocrTabBtn->setCheckable(true);
     m_ocrTabBtn->setCursor(Qt::PointingHandCursor);
     m_ocrTabBtn->setToolTip(QStringLiteral("识别图片文字，结果直接显示在精灵小窗里"));
     m_transTabBtn = new QPushButton(QStringLiteral("翻译"), card);
+    withIcon(m_transTabBtn, IconKind::Globe);
     m_transTabBtn->setProperty("segment", true);
     m_transTabBtn->setCheckable(true);
     m_transTabBtn->setCursor(Qt::PointingHandCursor);
@@ -185,7 +412,7 @@ void DesktopSprite::buildPanel()
     m_status = new QLabel(card);
     m_status->setWordWrap(true);
     m_status->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    m_status->setMinimumHeight(32);
+    m_status->setMinimumHeight(30);
     m_status->setAlignment(Qt::AlignLeft | Qt::AlignTop);
     lay->addWidget(m_status);
     UiStyle::setStatus(m_status, QStringLiteral("点击精灵可收起小窗；拖动精灵可移动位置"));
@@ -200,12 +427,16 @@ void DesktopSprite::buildPanel()
     scEsc->setContext(Qt::WidgetWithChildrenShortcut);
     connect(scEsc, &QShortcut::activated, this, &DesktopSprite::collapsePanel);
 
-    auto* scGo = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_Return), m_panel);
-    scGo->setContext(Qt::WidgetWithChildrenShortcut);
-    connect(scGo, &QShortcut::activated, this, [this] {
-        if (m_stack->currentIndex() == 1)
-            startTranslate();
-    });
+    const auto translateShortcut = [this](Qt::Key key) {
+        auto* sc = new QShortcut(QKeySequence(Qt::CTRL | key), m_panel);
+        sc->setContext(Qt::WidgetWithChildrenShortcut);
+        connect(sc, &QShortcut::activated, this, [this] {
+            if (m_stack->currentIndex() == 1)
+                startTranslate();
+        });
+    };
+    translateShortcut(Qt::Key_Return);
+    translateShortcut(Qt::Key_Enter); // 小键盘 Enter
 
     m_panel->hide();
 }
@@ -215,17 +446,19 @@ QWidget* DesktopSprite::buildOcrPage()
     auto* page = new QWidget(m_stack);
     auto* lay = new QVBoxLayout(page);
     lay->setContentsMargins(0, 2, 0, 0);
-    lay->setSpacing(8);
+    lay->setSpacing(7);
 
     auto* actions = new QHBoxLayout;
-    actions->setSpacing(8);
-    auto* pasteBtn = UiStyle::primaryButton(QStringLiteral("识别剪贴板"), page);
-    pasteBtn->setToolTip(QStringLiteral("识别剪贴板中的图片文字（复制图片或截图后点这里）"));
+    actions->setSpacing(7);
+    m_ocrPasteBtn = UiStyle::primaryButton(QStringLiteral("识别剪贴板"), page);
+    withIcon(m_ocrPasteBtn, IconKind::Clipboard, true);
+    m_ocrPasteBtn->setToolTip(QStringLiteral("识别剪贴板中的图片文字（复制图片或截图后点这里）"));
     m_ocrShotBtn = new QPushButton(QStringLiteral("截图 OCR"), page);
+    withIcon(m_ocrShotBtn, IconKind::Camera);
     m_ocrShotBtn->setToolTip(QStringLiteral("开始截图；框选后点击工具栏的 OCR，识别结果会显示在这里"));
-    m_modelBadge = UiStyle::badge(OcrEngine::modelDisplayName(), page);
-    m_modelBadge->setToolTip(QStringLiteral("当前 OCR 模型等级；可在「设置 → OCR」切换 Tiny / Small / Medium"));
-    actions->addWidget(pasteBtn);
+    m_modelBadge = UiStyle::badge(shortModelName(), page);
+    m_modelBadge->setToolTip(QStringLiteral("当前 OCR 模型等级与上次识别耗时；可在「设置 → OCR」切换 Tiny / Small / Medium"));
+    actions->addWidget(m_ocrPasteBtn);
     actions->addWidget(m_ocrShotBtn);
     actions->addStretch(1);
     actions->addWidget(m_modelBadge, 0, Qt::AlignVCenter);
@@ -240,34 +473,58 @@ QWidget* DesktopSprite::buildOcrPage()
     lay->addLayout(textHead);
 
     m_ocrText = new QPlainTextEdit(page);
-    m_ocrText->setPlaceholderText(QStringLiteral("识别出的文字会显示在这里，可直接编辑后复制或导出…"));
+    m_ocrText->setPlaceholderText(
+        QStringLiteral("还没有识别结果：点「识别剪贴板」，或「截图 OCR」框选图片文字…"));
     m_ocrText->setTabChangesFocus(true);
-    m_ocrText->setMinimumHeight(150);
-    QFont editFont = m_ocrText->font();
-    editFont.setPointSizeF(editFont.pointSizeF() + 0.5);
-    m_ocrText->setFont(editFont);
+    m_ocrText->setMinimumHeight(60);
     lay->addWidget(m_ocrText, 1);
 
     auto* bottom = new QHBoxLayout;
-    bottom->setSpacing(8);
+    bottom->setSpacing(7);
     m_ocrCopyBtn = new QPushButton(QStringLiteral("复制文字"), page);
+    withIcon(m_ocrCopyBtn, IconKind::Copy);
     m_ocrCopyBtn->setToolTip(QStringLiteral("把识别结果复制到剪贴板"));
     m_ocrExportBtn = new QPushButton(QStringLiteral("导出 TXT"), page);
+    withIcon(m_ocrExportBtn, IconKind::Download);
     m_ocrExportBtn->setToolTip(QStringLiteral("把识别结果保存为 UTF-8 文本文件"));
     auto* clearBtn = UiStyle::ghostButton(QStringLiteral("清空"), page);
-    clearBtn->setToolTip(QStringLiteral("清空识别结果"));
+    withIcon(clearBtn, IconKind::Trash);
+    clearBtn->setToolTip(QStringLiteral("清空识别结果（识别进行中会同时取消）"));
     bottom->addWidget(m_ocrCopyBtn);
     bottom->addWidget(m_ocrExportBtn);
     bottom->addStretch(1);
     bottom->addWidget(clearBtn);
     lay->addLayout(bottom);
 
-    connect(pasteBtn, &QPushButton::clicked, this, &DesktopSprite::recognizeClipboard);
+    auto* histHead = new QHBoxLayout;
+    histHead->setSpacing(8);
+    histHead->addWidget(UiStyle::section(QStringLiteral("最近识别"), page));
+    histHead->addStretch(1);
+    histHead->addWidget(UiStyle::muted(QStringLiteral("点击回填"), page));
+    lay->addLayout(histHead);
+    m_ocrHistory = new QListWidget(page);
+    m_ocrHistory->setFixedHeight(40);
+    m_ocrHistory->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    lay->addWidget(m_ocrHistory);
+
+    connect(m_ocrPasteBtn, &QPushButton::clicked, this, &DesktopSprite::recognizeClipboard);
     connect(m_ocrShotBtn, &QPushButton::clicked, this, &DesktopSprite::screenshotRequested);
     connect(m_ocrText, &QPlainTextEdit::textChanged, this, &DesktopSprite::updateOcrStats);
     connect(m_ocrCopyBtn, &QPushButton::clicked, this, &DesktopSprite::copyOcrText);
     connect(m_ocrExportBtn, &QPushButton::clicked, this, &DesktopSprite::exportOcrText);
     connect(clearBtn, &QPushButton::clicked, this, &DesktopSprite::clearOcr);
+    connect(m_ocrHistory, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
+        const int idx = item->data(Qt::UserRole).toInt();
+        if (idx < 0 || idx >= m_ocrHistoryData.size())
+            return;
+        if (m_ocrBusy) { // 回填即放弃在途识别，避免结果覆盖
+            ++m_ocrSeq;
+            m_ocrBusy = false;
+            updateBusyUi();
+        }
+        m_ocrText->setPlainText(m_ocrHistoryData.at(idx));
+        setStatus(QStringLiteral("已回填历史识别结果（%1 字）").arg(m_ocrHistoryData.at(idx).size()));
+    });
     return page;
 }
 
@@ -276,10 +533,10 @@ QWidget* DesktopSprite::buildTranslatePage()
     auto* page = new QWidget(m_stack);
     auto* lay = new QVBoxLayout(page);
     lay->setContentsMargins(0, 2, 0, 0);
-    lay->setSpacing(6);
+    lay->setSpacing(5);
 
     auto* top = new QHBoxLayout;
-    top->setSpacing(8);
+    top->setSpacing(7);
     top->addWidget(UiStyle::section(QStringLiteral("目标语言"), page));
     m_target = new QComboBox(page);
     for (const auto& [name, code] : Translator::languages())
@@ -288,40 +545,41 @@ QWidget* DesktopSprite::buildTranslatePage()
         if (const int idx = m_target->findData(m_settings->targetLang); idx >= 0)
             m_target->setCurrentIndex(idx);
     }
-    m_target->setMinimumWidth(118);
+    m_target->setMinimumWidth(104);
     m_target->setToolTip(QStringLiteral("识别语言与目标语言相同时，自动改用备用目标语言（设置 → 翻译）"));
     top->addWidget(m_target);
     top->addStretch(1);
     m_transShotBtn = new QPushButton(QStringLiteral("截图翻译"), page);
+    withIcon(m_transShotBtn, IconKind::Camera);
     m_transShotBtn->setToolTip(QStringLiteral("开始截图；框选后点击工具栏的翻译，原文与译文会显示在这里"));
     top->addWidget(m_transShotBtn);
     lay->addLayout(top);
 
     auto* srcHead = new QHBoxLayout;
     srcHead->setSpacing(8);
-    srcHead->addWidget(UiStyle::section(QStringLiteral("原文（可修改）"), page));
+    srcHead->addWidget(UiStyle::section(QStringLiteral("原文（可修改，自动重译）"), page));
     srcHead->addStretch(1);
     m_srcCount = UiStyle::muted(QStringLiteral("0 行 · 0 字"), page);
     srcHead->addWidget(m_srcCount);
     lay->addLayout(srcHead);
 
     m_src = new QPlainTextEdit(page);
-    m_src->setPlaceholderText(QStringLiteral("输入或粘贴要翻译的文字；也可以点「截图翻译」…"));
+    m_src->setPlaceholderText(QStringLiteral("输入或粘贴要翻译的文字，停顿后自动翻译；也可以点「截图翻译」…"));
     m_src->setTabChangesFocus(true);
-    m_src->setMinimumHeight(84);
-    QFont editFont = m_src->font();
-    editFont.setPointSizeF(editFont.pointSizeF() + 0.5);
-    m_src->setFont(editFont);
+    m_src->setMinimumHeight(38);
     lay->addWidget(m_src, 1);
 
     auto* mid = new QHBoxLayout;
-    mid->setSpacing(8);
+    mid->setSpacing(7);
     m_translateBtn = UiStyle::primaryButton(QStringLiteral("翻译"), page);
-    m_translateBtn->setToolTip(QStringLiteral("翻译原文（Ctrl+Enter）"));
+    withIcon(m_translateBtn, IconKind::Globe, true);
+    m_translateBtn->setToolTip(QStringLiteral("立即翻译原文（Ctrl+Enter）"));
     m_pasteBtn = new QPushButton(QStringLiteral("粘贴"), page);
+    withIcon(m_pasteBtn, IconKind::Clipboard);
     m_pasteBtn->setToolTip(QStringLiteral("把剪贴板中的文字填入原文并立即翻译"));
     auto* clearBtn = UiStyle::ghostButton(QStringLiteral("清空"), page);
-    clearBtn->setToolTip(QStringLiteral("清空原文与译文"));
+    withIcon(clearBtn, IconKind::Trash);
+    clearBtn->setToolTip(QStringLiteral("清空原文与译文（翻译进行中会同时取消）"));
     mid->addWidget(m_translateBtn);
     mid->addWidget(m_pasteBtn);
     mid->addStretch(1);
@@ -338,37 +596,82 @@ QWidget* DesktopSprite::buildTranslatePage()
 
     m_dst = new QPlainTextEdit(page);
     m_dst->setReadOnly(true);
-    m_dst->setPlaceholderText(QStringLiteral("翻译完成后，译文会显示在这里…"));
-    m_dst->setMinimumHeight(84);
-    m_dst->setFont(editFont);
+    m_dst->setPlaceholderText(
+        QStringLiteral("还没有译文：在上方输入原文，或点「粘贴」/「截图翻译」开始…"));
+    m_dst->setMinimumHeight(38);
     lay->addWidget(m_dst, 1);
 
     auto* bottom = new QHBoxLayout;
-    bottom->setSpacing(8);
+    bottom->setSpacing(7);
     m_copySrcBtn = new QPushButton(QStringLiteral("复制原文"), page);
+    withIcon(m_copySrcBtn, IconKind::Copy);
     m_copySrcBtn->setToolTip(QStringLiteral("复制原文到剪贴板"));
     m_copyDstBtn = new QPushButton(QStringLiteral("复制译文"), page);
+    withIcon(m_copyDstBtn, IconKind::Copy);
     m_copyDstBtn->setToolTip(QStringLiteral("复制译文到剪贴板"));
     bottom->addWidget(m_copySrcBtn);
     bottom->addWidget(m_copyDstBtn);
     bottom->addStretch(1);
     lay->addLayout(bottom);
 
+    auto* histHead = new QHBoxLayout;
+    histHead->setSpacing(8);
+    histHead->addWidget(UiStyle::section(QStringLiteral("翻译历史"), page));
+    histHead->addStretch(1);
+    histHead->addWidget(UiStyle::muted(QStringLiteral("点击回填"), page));
+    lay->addLayout(histHead);
+    m_transHistory = new QListWidget(page);
+    m_transHistory->setFixedHeight(36);
+    m_transHistory->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    lay->addWidget(m_transHistory);
+
     connect(m_transShotBtn, &QPushButton::clicked, this, &DesktopSprite::screenshotRequested);
     connect(m_target, &QComboBox::currentIndexChanged, this, [this] {
-        if (!m_transBusy && !m_src->toPlainText().trimmed().isEmpty())
-            startTranslate();
+        updateHeaderStatus();
+        if (m_src->toPlainText().trimmed().isEmpty())
+            return;
+        if (m_transBusy) {
+            // 不吞掉切换：当前翻译完成后自动按新目标语言重译
+            m_pendingRetranslate = true;
+            setStatus(QStringLiteral("目标语言已切换为 %1，当前翻译完成后自动重译")
+                          .arg(Translator::langDisplayName(m_target->currentData().toString())));
+            return;
+        }
+        startTranslate();
     });
     connect(m_src, &QPlainTextEdit::textChanged, this, [this] {
-        if (!m_settingText)
-            m_ocrLang.clear();
         updateTranslateCounts();
+        if (m_settingText)
+            return;
+        m_ocrLang.clear(); // 手动改动后不再沿用 OCR 语言作源语言
+        if (m_src->toPlainText().trimmed().isEmpty()) {
+            cancelTranslate();
+            m_dst->clear();
+            updateTranslateCounts();
+            return;
+        }
+        m_debounce->start(); // 改原文防抖自动重译（README 承诺）
     });
     connect(m_translateBtn, &QPushButton::clicked, this, &DesktopSprite::startTranslate);
     connect(m_pasteBtn, &QPushButton::clicked, this, &DesktopSprite::pasteClipboard);
     connect(clearBtn, &QPushButton::clicked, this, &DesktopSprite::clearTranslate);
     connect(m_copySrcBtn, &QPushButton::clicked, this, &DesktopSprite::copyOriginal);
     connect(m_copyDstBtn, &QPushButton::clicked, this, &DesktopSprite::copyTranslated);
+    connect(m_transHistory, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
+        const int idx = item->data(Qt::UserRole).toInt();
+        if (idx < 0 || idx >= m_transHistoryData.size())
+            return;
+        cancelTranslate();
+        m_ocrLang.clear();
+        m_settingText = true;
+        m_src->setPlainText(m_transHistoryData.at(idx).first);
+        m_settingText = false;
+        m_dst->setPlainText(m_transHistoryData.at(idx).second);
+        updateTranslateCounts();
+        setStatus(QStringLiteral("已回填历史译文（原文 %1 字 · 译文 %2 字）")
+                      .arg(m_transHistoryData.at(idx).first.size())
+                      .arg(m_transHistoryData.at(idx).second.size()));
+    });
     return page;
 }
 
@@ -395,8 +698,10 @@ void DesktopSprite::ensureOnScreen()
         return;
     const QRect avail = sc->availableGeometry();
     const QPoint cur = frameGeometry().topLeft();
-    const int x = qBound(avail.left(), cur.x(), avail.right() - width() + 1);
-    const int y = qBound(avail.top(), cur.y(), avail.bottom() - height() + 1);
+    const int x = qBound(avail.left(), cur.x(),
+                         qMax(avail.left(), avail.right() - width() + 1));
+    const int y = qBound(avail.top(), cur.y(),
+                         qMax(avail.top(), avail.bottom() - height() + 1));
     if (QPoint(x, y) != cur)
         move(x, y);
 }
@@ -409,9 +714,16 @@ void DesktopSprite::positionPanel()
     if (!sc)
         sc = QGuiApplication::primaryScreen();
     const QRect avail = sc ? sc->availableGeometry() : QRect(0, 0, 1920, 1080);
+    // 小屏/高 DPI 钳制：小窗不超出可用区域（底部按钮不落到任务栏外）
+    const int pw = qMax(240, qMin(kPanelWidth, avail.width() - 12));
+    const int ph = qMax(300, qMin(kPanelHeight, avail.height() - 12));
+    if (m_panel->size() != QSize(pw, ph))
+        m_panel->setFixedSize(pw, ph);
     QPoint pos = frameGeometry().topLeft() + m_panelOffset;
-    pos.setX(qBound(avail.left() + 6, pos.x(), avail.right() - m_panel->width() - 5));
-    pos.setY(qBound(avail.top() + 6, pos.y(), avail.bottom() - m_panel->height() - 5));
+    pos.setX(qBound(avail.left() + 6, pos.x(),
+                    qMax(avail.left() + 6, avail.right() - pw - 5)));
+    pos.setY(qBound(avail.top() + 6, pos.y(),
+                    qMax(avail.top() + 6, avail.bottom() - ph - 5)));
     m_panel->move(pos);
 }
 
@@ -427,9 +739,17 @@ void DesktopSprite::openPanel()
 {
     if (!m_panel)
         return;
+    positionPanel(); // 先按当前屏幕钳制尺寸
     if (!m_panelOpen) {
-        // 默认贴在小精灵左侧，底部与小精灵大致对齐
-        m_panelOffset = QPoint(-m_panel->width() - 6, height() - m_panel->height() + 4);
+        // 贴在精灵靠屏幕内侧的一边，底部与精灵大致对齐
+        QScreen* sc = QGuiApplication::screenAt(geometry().center());
+        if (!sc)
+            sc = QGuiApplication::primaryScreen();
+        const int centerX = sc ? sc->availableGeometry().center().x() : 960;
+        const int dx = geometry().center().x() < centerX
+                           ? width() + 6
+                           : -m_panel->width() - 6;
+        m_panelOffset = QPoint(dx, height() - m_panel->height() + 4);
     }
     m_panelOpen = true;
     positionPanel();
@@ -472,6 +792,80 @@ void DesktopSprite::showMode(Mode mode)
         m_src->setFocus(Qt::OtherFocusReason);
 }
 
+void DesktopSprite::showEvent(QShowEvent* e)
+{
+    QWidget::showEvent(e);
+    if (m_animTimer && !m_animTimer->isActive())
+        m_animTimer->start();
+}
+
+void DesktopSprite::hideEvent(QHideEvent* e)
+{
+    if (m_animTimer)
+        m_animTimer->stop(); // 隐藏时停表，不再 20fps 常驻
+    if (m_panel && m_panel->isVisible())
+        collapsePanel();
+    QWidget::hideEvent(e);
+}
+
+void DesktopSprite::showFeedback(bool ok, const QString& text)
+{
+    m_feedbackKind = ok ? 1 : 2;
+    m_feedbackText = text;
+    if (m_feedbackTimer)
+        m_feedbackTimer->start();
+    update();
+}
+
+void DesktopSprite::updateHeaderStatus()
+{
+    if (!m_headerStatus)
+        return;
+    const QString engine = m_settings ? Translator::displayName(m_settings->translator)
+                                      : QStringLiteral("未配置");
+    const QString target = m_target ? Translator::langDisplayName(m_target->currentData().toString())
+                                    : QStringLiteral("—");
+    m_headerStatus->setText(QStringLiteral("%1 · %2 · → %3")
+                                .arg(engine, shortModelName(), target));
+}
+
+void DesktopSprite::refreshHistoryLists()
+{
+    if (m_ocrHistory) {
+        m_ocrHistory->clear();
+        if (m_ocrHistoryData.isEmpty()) {
+            auto* item = new QListWidgetItem(
+                QStringLiteral("暂无历史：识别剪贴板或截图 OCR 后会出现在这里"), m_ocrHistory);
+            item->setData(Qt::UserRole, -1);
+            item->setFlags(Qt::NoItemFlags);
+        } else {
+            for (int i = 0; i < m_ocrHistoryData.size(); ++i) {
+                auto* item = new QListWidgetItem(oneLine(m_ocrHistoryData.at(i)), m_ocrHistory);
+                item->setData(Qt::UserRole, i);
+                item->setToolTip(m_ocrHistoryData.at(i));
+            }
+        }
+    }
+    if (m_transHistory) {
+        m_transHistory->clear();
+        if (m_transHistoryData.isEmpty()) {
+            auto* item = new QListWidgetItem(
+                QStringLiteral("暂无历史：输入原文翻译，或点「截图翻译」开始"), m_transHistory);
+            item->setData(Qt::UserRole, -1);
+            item->setFlags(Qt::NoItemFlags);
+        } else {
+            for (int i = 0; i < m_transHistoryData.size(); ++i) {
+                const auto& pair = m_transHistoryData.at(i);
+                auto* item = new QListWidgetItem(
+                    QStringLiteral("%1 → %2").arg(oneLine(pair.first), oneLine(pair.second)),
+                    m_transHistory);
+                item->setData(Qt::UserRole, i);
+                item->setToolTip(QStringLiteral("%1\n——\n%2").arg(pair.first, pair.second));
+            }
+        }
+    }
+}
+
 // ================================================================ 设置同步
 
 void DesktopSprite::recreateTranslator()
@@ -490,47 +884,88 @@ void DesktopSprite::recreateTranslator()
 
     connect(m_translator, &Translator::translated, this,
             [this](const QString& src, const QString& text) {
+                if (!m_transBusy)
+                    return; // 已取消的旧请求回调
+                if (m_src->toPlainText().trimmed() != m_requestText) {
+                    // 输入已变化：丢弃旧结果，按新输入防抖重译
+                    m_transBusy = false;
+                    m_pendingRetranslate = false;
+                    updateBusyUi();
+                    if (!m_src->toPlainText().trimmed().isEmpty())
+                        m_debounce->start();
+                    return;
+                }
                 m_transBusy = false;
                 m_dst->setPlainText(text);
+                m_transHistoryData.removeIf(
+                    [this](const QPair<QString, QString>& p) { return p.first == m_requestText; });
+                m_transHistoryData.prepend({m_requestText, text});
+                while (m_transHistoryData.size() > kHistoryMax)
+                    m_transHistoryData.removeLast();
+                refreshHistoryLists();
                 updateTranslateCounts();
                 updateBusyUi();
-                QString dst = m_target->currentData().toString();
+                showFeedback(true, QStringLiteral("完成"));
+                // 状态行用请求时的目标语言/引擎，不受翻译中切换的影响
+                QString dst = m_requestTarget;
                 if (Translator::normalizeLang(src) == Translator::normalizeLang(dst))
-                    dst = m_settings->fallbackLang;
+                    dst = m_requestFallback;
                 setStatus(QStringLiteral("已翻译：%1 → %2 · 引擎：%3 · 译文 %4 字")
                               .arg(Translator::langDisplayName(src),
                                    Translator::langDisplayName(dst),
-                                   Translator::displayName(m_settings->translator))
+                                   Translator::displayName(m_requestEngine))
                               .arg(text.size()));
+                if (m_pendingRetranslate) {
+                    m_pendingRetranslate = false;
+                    if (!m_src->toPlainText().trimmed().isEmpty())
+                        startTranslate(); // 按切换后的目标语言重译
+                }
             });
     connect(m_translator, &Translator::failed, this, [this](const QString& err) {
+        if (!m_transBusy)
+            return;
         m_transBusy = false;
         updateBusyUi();
+        if (m_pendingRetranslate) {
+            m_pendingRetranslate = false;
+            if (!m_src->toPlainText().trimmed().isEmpty()) {
+                startTranslate();
+                return;
+            }
+        }
+        showFeedback(false, QStringLiteral("出错"));
         setStatus(QStringLiteral("翻译失败：%1").arg(err), true);
     });
 }
 
 void DesktopSprite::refreshSettings()
 {
-    if (!m_settings || !m_panel)
+    if (!m_panel)
         return;
+    const bool wasBusy = m_transBusy;
+    cancelTranslate(); // 重建 translator 前先取消，避免状态卡在「翻译中」
     recreateTranslator();
-    m_transBusy = false;
-    {
+    if (m_settings) {
         const QSignalBlocker blocker(m_target);
         if (const int idx = m_target->findData(m_settings->targetLang); idx >= 0)
             m_target->setCurrentIndex(idx);
     }
     if (OcrEngine::accuracyTip().isEmpty()) {
-        m_modelBadge->setText(OcrEngine::modelDisplayName());
-        m_modelBadge->setToolTip(QStringLiteral("当前 OCR 模型等级；可在「设置 → OCR」切换 Tiny / Small / Medium"));
+        m_modelBadge->setText(shortModelName());
     } else {
         m_modelBadge->setText(QStringLiteral("模型缺失"));
         m_modelBadge->setToolTip(OcrEngine::accuracyTip());
     }
-    m_translateBtn->setToolTip(QStringLiteral("翻译原文（Ctrl+Enter）· 当前引擎：%1")
-                                   .arg(Translator::displayName(m_settings->translator)));
+    m_translateBtn->setToolTip(
+        QStringLiteral("立即翻译原文（Ctrl+Enter）· 当前引擎：%1")
+            .arg(m_settings ? Translator::displayName(m_settings->translator)
+                            : QStringLiteral("未配置")));
+    updateHeaderStatus();
     updateBusyUi();
+    if (wasBusy && m_src && !m_src->toPlainText().trimmed().isEmpty())
+        startTranslate(); // 设置变更后按新配置自动重译，不留陈旧状态
+    else if (wasBusy)
+        setStatus(QStringLiteral("设置已更新，之前的翻译已取消"));
 }
 
 // ================================================================ OCR
@@ -539,9 +974,14 @@ void DesktopSprite::recognizeClipboard()
 {
     openPanel();
     showMode(Mode::Ocr);
+    if (m_ocrBusy) {
+        setStatus(QStringLiteral("正在识别中，请稍候…"));
+        return;
+    }
     const QImage img = imageFromClipboard();
     if (img.isNull()) {
         setStatus(QStringLiteral("剪贴板中没有图片：先截图或复制一张图片，再点「识别剪贴板」"), true);
+        showFeedback(false, QStringLiteral("无图片"));
         return;
     }
     recognizeImage(img, false);
@@ -551,46 +991,59 @@ void DesktopSprite::recognizeImage(const QImage& image, bool thenTranslate)
 {
     if (image.isNull())
         return;
+    // 新截图先取消在途/排队翻译，旧译文绝不填进新原文（错配修复）
+    cancelTranslate();
     ++m_ocrSeq;
     m_ocrBusy = true;
     m_ocrLang.clear();
+    m_feedbackKind = 0;
 
     openPanel();
     showMode(thenTranslate ? Mode::Translate : Mode::Ocr);
-    if (thenTranslate) {
-        m_settingText = true;
-        m_src->clear();
-        m_settingText = false;
-        m_dst->clear();
-        updateTranslateCounts();
-    } else {
+    m_settingText = true;
+    m_src->clear();
+    m_settingText = false;
+    m_dst->clear();
+    updateTranslateCounts();
+    if (!thenTranslate)
         m_ocrText->clear();
-    }
+    m_modelBadge->setText(QStringLiteral("%1 · 识别中…").arg(shortModelName()));
     updateBusyUi();
     setStatus(QStringLiteral("正在识别文字（%1）…").arg(OcrEngine::modelDisplayName()));
 
     const int seq = m_ocrSeq;
+    const qint64 startMs = QDateTime::currentMSecsSinceEpoch();
     auto* watcher = new QFutureWatcher<OcrResult>(this);
     connect(watcher, &QFutureWatcher<OcrResult>::finished, this,
-            [this, watcher, seq, thenTranslate] {
+            [this, watcher, seq, thenTranslate, startMs] {
                 watcher->deleteLater();
                 if (seq != m_ocrSeq)
-                    return; // 已有更新的一次识别请求
+                    return; // 已清空或已有更新的一次识别请求
                 m_ocrBusy = false;
                 updateBusyUi();
+                const double secs = (QDateTime::currentMSecsSinceEpoch() - startMs) / 1000.0;
+                m_modelBadge->setText(QStringLiteral("%1 · %2 秒")
+                                          .arg(shortModelName())
+                                          .arg(secs, 0, 'f', 1));
                 const OcrResult r = watcher->result();
                 if (!r.ok) {
+                    showFeedback(false, QStringLiteral("出错"));
                     setStatus(QStringLiteral("OCR 失败：%1").arg(r.error), true);
                     return;
                 }
                 const QString text = r.joined();
                 m_ocrLang = r.lang;
-                const QString tip = OcrEngine::accuracyTip();
-                m_status->setToolTip(tip);
+                m_status->setToolTip(OcrEngine::accuracyTip());
                 if (r.lines.isEmpty()) {
+                    showFeedback(false, QStringLiteral("无文字"));
                     setStatus(QStringLiteral("没有识别到文字（识别语言：%1）").arg(r.lang));
                     return;
                 }
+                m_ocrHistoryData.removeAll(text);
+                m_ocrHistoryData.prepend(text);
+                while (m_ocrHistoryData.size() > kHistoryMax)
+                    m_ocrHistoryData.removeLast();
+                refreshHistoryLists();
                 if (thenTranslate) {
                     m_settingText = true;
                     m_src->setPlainText(text);
@@ -599,11 +1052,13 @@ void DesktopSprite::recognizeImage(const QImage& image, bool thenTranslate)
                     startTranslate();
                 } else {
                     m_ocrText->setPlainText(text);
-                    setStatus(QStringLiteral("识别完成 · 语言：%1 · %2 行 · %3 字 · 模型：%4")
+                    showFeedback(true, QStringLiteral("完成"));
+                    setStatus(QStringLiteral("识别完成 · 语言：%1 · %2 行 · %3 字 · 模型：%4 · 耗时 %5 秒")
                                   .arg(r.lang)
                                   .arg(r.lines.size())
                                   .arg(text.size())
-                                  .arg(OcrEngine::modelDisplayName()));
+                                  .arg(OcrEngine::modelDisplayName())
+                                  .arg(secs, 0, 'f', 1));
                 }
             });
     watcher->setFuture(QtConcurrent::run(&OcrEngine::recognize, image));
@@ -611,11 +1066,10 @@ void DesktopSprite::recognizeImage(const QImage& image, bool thenTranslate)
 
 void DesktopSprite::clearOcr()
 {
-    if (m_ocrBusy) {
-        ++m_ocrSeq; // 丢弃正在进行的识别结果
-        m_ocrBusy = false;
-        updateBusyUi();
-    }
+    ++m_ocrSeq; // 使在途识别结果失效，清空后不被覆盖
+    m_ocrBusy = false;
+    m_modelBadge->setText(shortModelName());
+    updateBusyUi();
     m_ocrText->clear();
     setStatus(QStringLiteral("已清空识别结果"));
 }
@@ -650,52 +1104,81 @@ void DesktopSprite::exportOcrText()
 
 // ================================================================ 翻译
 
+void DesktopSprite::cancelTranslate()
+{
+    if (m_debounce)
+        m_debounce->stop();
+    m_pendingRetranslate = false;
+    ++m_transSeq;
+    if (m_translator)
+        m_translator->cancel();
+    m_transBusy = false;
+    updateBusyUi();
+}
+
 void DesktopSprite::startTranslate()
 {
-    if (!m_panel || !m_translator)
+    if (!m_panel)
         return;
-    if (m_transBusy) {
-        setStatus(QStringLiteral("正在翻译中，请稍候…"));
+    if (!m_settings || !m_translator) {
+        setStatus(QStringLiteral("翻译引擎未配置，请先打开设置"), true);
         return;
     }
     const QString text = m_src->toPlainText().trimmed();
     if (text.isEmpty()) {
+        cancelTranslate();
+        m_dst->clear(); // 清空原文时旧译文一并清掉，不留错配
+        updateTranslateCounts();
         setStatus(QStringLiteral("请输入或粘贴要翻译的文字，也可以点「截图翻译」"), true);
         return;
     }
     if (text.size() > kMaxTranslateChars) {
+        cancelTranslate();
+        m_dst->clear(); // 超长时清旧译文，避免与新原文错配仍可复制
+        updateTranslateCounts();
         setStatus(QStringLiteral("文字过长（%1 字），单次翻译请控制在 %2 字以内")
                       .arg(text.size())
                       .arg(kMaxTranslateChars),
                   true);
+        showFeedback(false, QStringLiteral("过长"));
         return;
     }
+    if (m_transBusy)
+        cancelTranslate(); // 最新请求优先：先取消在途，再发新请求
+    if (m_debounce)
+        m_debounce->stop();
+
     QString target = m_target->currentData().toString();
     if (!m_ocrLang.isEmpty()
         && Translator::normalizeLang(m_ocrLang) == Translator::normalizeLang(target)) {
         target = m_settings->fallbackLang;
     }
+    m_requestText = text;
+    m_requestTarget = target;
+    m_requestEngine = m_settings->translator;
+    m_requestFallback = m_settings->fallbackLang;
+    ++m_transSeq;
     m_dst->clear();
     m_transBusy = true;
+    updateTranslateCounts();
     updateBusyUi();
     setStatus(QStringLiteral("翻译中（引擎：%1）…")
-                  .arg(Translator::displayName(m_settings->translator)));
+                  .arg(Translator::displayName(m_requestEngine)));
     m_translator->translate(text, m_ocrLang, target, m_settings->fallbackLang);
 }
 
 void DesktopSprite::pasteClipboard()
 {
-    if (m_transBusy) {
-        setStatus(QStringLiteral("正在翻译中，请稍候…"));
-        return;
-    }
     const QString text = QGuiApplication::clipboard()->text();
     if (text.trimmed().isEmpty()) {
         setStatus(QStringLiteral("剪贴板中没有文字"), true);
         return;
     }
+    cancelTranslate(); // 粘贴是新请求，先取消在途/排队翻译
     showMode(Mode::Translate);
+    m_settingText = true;
     m_src->setPlainText(text);
+    m_settingText = false;
     m_ocrLang.clear(); // 手动粘贴的文字按自动检测处理
     m_src->moveCursor(QTextCursor::End);
     startTranslate();
@@ -705,14 +1188,10 @@ void DesktopSprite::clearTranslate()
 {
     if (!m_src || !m_dst)
         return;
-    // 若旧翻译请求仍在进行，先取消，避免返回后覆盖已清空的译文区
-    if (m_transBusy) {
-        if (m_translator)
-            m_translator->cancel();
-        m_transBusy = false;
-        updateBusyUi();
-    }
+    cancelTranslate(); // 取消在途 + 防抖排队，结果不会自己回来
+    m_settingText = true;
     m_src->clear();
+    m_settingText = false;
     m_dst->clear();
     m_ocrLang.clear();
     updateTranslateCounts();
@@ -763,7 +1242,7 @@ void DesktopSprite::updateTranslateCounts()
     m_srcCount->setText(lineCharStats(src));
     m_dstCount->setText(charStats(dst));
     m_copySrcBtn->setEnabled(!src.trimmed().isEmpty());
-    m_copyDstBtn->setEnabled(!dst.trimmed().isEmpty());
+    m_copyDstBtn->setEnabled(!dst.trimmed().isEmpty() && !m_transBusy);
 }
 
 void DesktopSprite::updateBusyUi()
@@ -774,14 +1253,16 @@ void DesktopSprite::updateBusyUi()
         m_translateBtn->setEnabled(!m_transBusy);
         m_translateBtn->setText(m_transBusy ? QStringLiteral("翻译中…") : QStringLiteral("翻译"));
     }
-    if (m_pasteBtn)
-        m_pasteBtn->setEnabled(!m_transBusy);
+    // OCR 并发入口禁用：识别中不能再从小窗重复触发
+    if (m_ocrPasteBtn)
+        m_ocrPasteBtn->setEnabled(!m_ocrBusy);
     if (m_ocrShotBtn)
         m_ocrShotBtn->setEnabled(!m_ocrBusy);
     if (m_transShotBtn)
         m_transShotBtn->setEnabled(!m_ocrBusy);
     if (m_ocrTabBtn)
         m_ocrTabBtn->setText(m_ocrBusy ? QStringLiteral("OCR 识别中…") : QStringLiteral("OCR 文字提取"));
+    update();
 }
 
 void DesktopSprite::setStatus(const QString& text, bool error)
@@ -795,118 +1276,98 @@ void DesktopSprite::paintEvent(QPaintEvent*)
 {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
+    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
 
-    // 识别时停止上下漂浮，保持专注；其余时间轻轻浮动
-    const qreal phase = m_frames * 0.105;
-    const qreal bob = m_ocrBusy ? 0.0 : std::sin(phase) * 1.6;
-    p.translate(0, bob);
+    const qreal phase = m_frames * 0.09;
+    // 待机漂浮 + 呼吸缩放；识别中停漂浮保持专注
+    const qreal bob = m_ocrBusy ? 0.0 : std::sin(phase) * 2.2;
+    const qreal breathe = m_ocrBusy ? 1.0 : 1.0 + std::sin(phase * 0.7) * 0.012;
 
-    // 底部柔和投影
+    // 底部柔和投影（随漂浮反向缩放）
     {
-        QRadialGradient sh(QPointF(width() / 2.0, height() - 8), 31);
-        sh.setColorAt(0.0, QColor(22, 52, 108, 80));
-        sh.setColorAt(1.0, QColor(22, 52, 108, 0));
+        const qreal shScale = 1.0 - bob * 0.03;
+        QRadialGradient sh(QPointF(width() / 2.0, height() - 7), 30 * shScale);
+        sh.setColorAt(0.0, QColor(30, 90, 120, 70));
+        sh.setColorAt(1.0, QColor(30, 90, 120, 0));
         p.setPen(Qt::NoPen);
         p.setBrush(sh);
-        p.drawEllipse(QPointF(width() / 2.0, height() - 9), 31, 7);
+        p.drawEllipse(QPointF(width() / 2.0, height() - 8), 30 * shScale, 6.5);
     }
 
-    // 悬停 / 小窗展开时的高亮光环
-    if (m_hover || m_panelOpen) {
-        p.setPen(QPen(QColor(45, 136, 255, m_panelOpen ? 105 : 70), 2.4));
+    // 状态光环：出错红 / 完成绿 / 识别中青色脉冲 / 悬停或展开浅蓝
+    QColor halo;
+    if (m_feedbackKind == 2)
+        halo = QColor(0xE0, 0x65, 0x5F, 200);
+    else if (m_feedbackKind == 1)
+        halo = QColor(0x35, 0xB5, 0x8F, 200);
+    else if (m_ocrBusy)
+        halo = QColor(0x3E, 0xC6, 0xD8, 130 + int(70 * (0.5 + 0.5 * std::sin(m_frames * 0.3))));
+    else if (m_hover || m_panelOpen)
+        halo = QColor(0x4F, 0xA8, 0xC9, m_panelOpen ? 150 : 100);
+    if (halo.isValid()) {
+        p.setPen(QPen(halo, 2.2));
         p.setBrush(Qt::NoBrush);
-        p.drawRoundedRect(QRectF(13, 12, 78, 80), 30, 30);
+        p.drawRoundedRect(QRectF(3.5, 3.5, width() - 7, height() - 14), 26, 26);
     }
 
-    // 两侧小耳
-    p.setPen(Qt::NoPen);
-    p.setBrush(QColor(0x1F, 0x70, 0xE6));
-    p.drawRoundedRect(QRectF(10, 42, 10, 21), 5, 5);
-    p.drawRoundedRect(QRectF(84, 42, 10, 21), 5, 5);
-
-    // 头顶天线
-    p.setPen(QPen(QColor(0x2D, 0x88, 0xFF), 3.2, Qt::SolidLine, Qt::RoundCap));
-    p.drawLine(QPointF(52, 18), QPointF(52, 9));
-    p.setPen(Qt::NoPen);
-    p.setBrush(QColor(0xFF, 0xD3, 0x66));
-    p.drawEllipse(QPointF(52, 7), 5.2, 5.2);
-    p.setBrush(QColor(255, 255, 255, 180));
-    p.drawEllipse(QPointF(50.5, 5.4), 1.6, 1.6);
-
-    // 身体（蓝白渐变圆角造型）
-    const QRectF body(17, 16, 70, 72);
-    QLinearGradient bg(body.topLeft(), body.bottomRight());
-    bg.setColorAt(0.0, QColor(0x6B, 0xB6, 0xFF));
-    bg.setColorAt(0.55, QColor(0x33, 0x8E, 0xFF));
-    bg.setColorAt(1.0, QColor(0x1E, 0x6D, 0xE6));
-    p.setBrush(bg);
-    p.setPen(QPen(QColor(255, 255, 255, 205), 1.6));
-    p.drawRoundedRect(body, 25, 25);
-
-    // 机身左上角高光
-    QLinearGradient gloss(24, 18, 46, 54);
-    gloss.setColorAt(0.0, QColor(255, 255, 255, 110));
-    gloss.setColorAt(1.0, QColor(255, 255, 255, 0));
-    p.setPen(Qt::NoPen);
-    p.setBrush(gloss);
-    p.drawRoundedRect(QRectF(24, 19, 30, 26), 13, 13);
-
-    // 面罩
-    const QRectF visor(27, 29, 50, 39);
-    QLinearGradient vg(visor.topLeft(), visor.bottomLeft());
-    vg.setColorAt(0.0, QColor(0x12, 0x21, 0x3A));
-    vg.setColorAt(1.0, QColor(0x1C, 0x33, 0x58));
-    p.setBrush(vg);
-    p.setPen(QPen(QColor(255, 255, 255, 65), 1.3));
-    p.drawRoundedRect(visor, 15, 15);
-
-    // 眼睛：识别中来回扫描，平时偶尔眨眼
-    p.setPen(Qt::NoPen);
-    if (m_ocrBusy) {
-        const qreal scan = std::sin(m_frames * 0.28) * 3.4;
-        const QColor eye(0x9C, 0xE8, 0xFF);
-        p.setBrush(eye);
-        p.drawRoundedRect(QRectF(38.5 + scan, 44.5, 9, 4.2), 2.1, 2.1);
-        p.drawRoundedRect(QRectF(56.5 + scan, 44.5, 9, 4.2), 2.1, 2.1);
-        p.setBrush(QColor(255, 255, 255, 190));
-        p.drawEllipse(QPointF(34 + scan, 46.6), 1.5, 1.5);
-        p.drawEllipse(QPointF(68 + scan, 46.6), 1.5, 1.5);
+    // 精灵本体（定版图）
+    const QRectF area(7, 4 + bob, width() - 14, height() - 20);
+    QRectF spriteRect = area;
+    if (!m_sprite.isNull()) {
+        const QSizeF scaled = QSizeF(m_sprite.size())
+                                  .scaled(area.size() * breathe, Qt::KeepAspectRatio);
+        spriteRect = QRectF(QPointF(area.center().x() - scaled.width() / 2.0,
+                                    area.bottom() - scaled.height()),
+                            scaled);
+        p.drawPixmap(spriteRect, m_sprite, m_sprite.rect());
     } else {
-        const bool blinking = (m_frames % 92) >= 89;
-        const qreal eyeH = blinking ? 1.6 : 11.0;
-        for (int i = 0; i < 2; ++i) {
-            const qreal cx = i == 0 ? 43.0 : 61.0;
-            QLinearGradient eg(cx, 45.0 - eyeH / 2, cx, 45.0 + eyeH / 2);
-            eg.setColorAt(0.0, QColor(0xE8, 0xFA, 0xFF));
-            eg.setColorAt(1.0, QColor(0x8F, 0xE2, 0xFF));
-            p.setBrush(eg);
-            p.drawRoundedRect(QRectF(cx - 3.6, 45.0 - eyeH / 2, 7.2, eyeH), 3.4, 3.4);
-            if (!blinking) {
-                p.setBrush(QColor(255, 255, 255, 215));
-                p.drawEllipse(QPointF(cx - 1.1, 42.6), 1.5, 1.5);
-            }
-        }
+        // 资源缺失时的占位（不应发生）：浅蓝圆角块 + 问号
+        p.setPen(QPen(QColor(0x9C, 0xC8, 0xDC), 1.6));
+        p.setBrush(QColor(0xE3, 0xF1, 0xF8));
+        p.drawRoundedRect(area, 24, 24);
+        p.setPen(QColor(0x1E, 0x6E, 0x8C));
+        QFont f = font();
+        f.setPointSize(28);
+        f.setBold(true);
+        p.setFont(f);
+        p.drawText(area, Qt::AlignCenter, QStringLiteral("?"));
     }
 
-    // 腮红
-    p.setPen(Qt::NoPen);
-    p.setBrush(QColor(0xFF, 0x8F, 0xB6, 115));
-    p.drawEllipse(QPointF(33.4, 59.5), 3.4, 2.1);
-    p.drawEllipse(QPointF(70.6, 59.5), 3.4, 2.1);
+    // 识别中扫描光效：半透明光带自上而下扫过精灵
+    if (m_ocrBusy && !m_sprite.isNull()) {
+        const qreal t = (m_frames % 44) / 44.0;
+        const qreal y = spriteRect.top() + t * spriteRect.height();
+        QLinearGradient band(spriteRect.left(), 0, spriteRect.right(), 0);
+        band.setColorAt(0.0, QColor(0x3E, 0xC6, 0xD8, 0));
+        band.setColorAt(0.5, QColor(0x3E, 0xC6, 0xD8, 95));
+        band.setColorAt(1.0, QColor(0x3E, 0xC6, 0xD8, 0));
+        p.save();
+        QPainterPath clip;
+        clip.addRoundedRect(spriteRect, 18, 18);
+        p.setClipPath(clip);
+        p.setPen(Qt::NoPen);
+        p.setBrush(band);
+        p.drawRect(QRectF(spriteRect.left(), y - 9, spriteRect.width(), 18));
+        p.setPen(QPen(QColor(0x3E, 0xC6, 0xD8, 190), 1.8));
+        p.drawLine(QPointF(spriteRect.left() + 4, y), QPointF(spriteRect.right() - 4, y));
+        p.restore();
+    }
 
-    // 微笑
-    p.setBrush(Qt::NoBrush);
-    p.setPen(QPen(QColor(0xC3, 0xE7, 0xFF), 1.8, Qt::SolidLine, Qt::RoundCap));
-    p.drawArc(QRectF(46, 53, 12, 8), 200 * 16, 140 * 16);
-
-    // 胸前小徽章（白色小相机，呼应 SnapTrans）
-    p.setPen(Qt::NoPen);
-    p.setBrush(QColor(255, 255, 255, 230));
-    p.drawRoundedRect(QRectF(43, 72, 18, 10), 3.5, 3.5);
-    p.setBrush(QColor(0x2D, 0x88, 0xFF));
-    p.drawEllipse(QPointF(52, 77), 2.5, 2.5);
-    p.setBrush(QColor(255, 255, 255, 230));
-    p.drawEllipse(QPointF(52, 77), 0.9, 0.9);
+    // 完成 / 出错短暂提示气泡
+    if (m_feedbackKind != 0 && !m_feedbackText.isEmpty()) {
+        QFont f = font();
+        f.setPointSize(10);
+        f.setBold(true);
+        p.setFont(f);
+        const int tw = p.fontMetrics().horizontalAdvance(m_feedbackText) + 22;
+        const QRectF pill((width() - tw) / 2.0, height() - 25, tw, 20);
+        p.setPen(Qt::NoPen);
+        p.setBrush(m_feedbackKind == 1 ? QColor(0x2E, 0xA8, 0x7E, 238)
+                                       : QColor(0xD9, 0x5A, 0x52, 238));
+        p.drawRoundedRect(pill, 10, 10);
+        p.setPen(Qt::white);
+        p.drawText(pill, Qt::AlignCenter, m_feedbackText);
+    }
 }
 
 void DesktopSprite::mousePressEvent(QMouseEvent* e)
@@ -931,7 +1392,7 @@ void DesktopSprite::mouseMoveEvent(QMouseEvent* e)
         if (m_dragging) {
             move(g - m_dragOffset);
             if (m_panel && m_panel->isVisible())
-                positionPanel();
+                positionPanel(); // 小窗跟随精灵
         }
         e->accept();
         return;
@@ -946,7 +1407,9 @@ void DesktopSprite::mouseReleaseEvent(QMouseEvent* e)
         m_pressed = false;
         m_dragging = false;
         if (wasDrag) {
-            ensureOnScreen();
+            ensureOnScreen(); // 拖拽钳制回屏幕后小窗再跟随一次
+            if (m_panel && m_panel->isVisible())
+                positionPanel();
         } else {
             setPanelOpen(!m_panelOpen);
         }

@@ -1,19 +1,27 @@
 #pragma once
 #include <QDialog>
 
+#include "appsettings.h"
+
 class QCheckBox;
 class QComboBox;
 class QLineEdit;
 class QPushButton;
 class QSpinBox;
 
-class AppSettings;
-
 // 设置界面：常规 / 快捷键 / OCR / 翻译 / 网络 / 保存
+// 保存时先重读磁盘配置再合并本对话框改动过的字段，
+// 不会冲掉对话框打开期间托盘/手改的改动（包括密钥）。
 class SettingsDialog : public QDialog
 {
+    Q_OBJECT
 public:
     explicit SettingsDialog(AppSettings* settings, QWidget* parent = nullptr);
+    ~SettingsDialog() override;
+
+signals:
+    // 热键录制开始/结束：总控据此暂停/恢复全局热键
+    void hotkeyRecordingChanged(bool recording);
 
 private:
     void buildGeneralTab();
@@ -22,9 +30,13 @@ private:
     void buildTranslateTab();
     void buildNetworkTab();
     void buildSaveTab();
-    void save();
+    bool save();       // 校验 + 合并 + 写入；失败已弹窗定位，返回 false 不关闭
+    bool isDirty() const;
+    void addTabPage(QWidget* page, const QString& title);
 
     AppSettings* m_settings = nullptr;
+    AppSettings m_initial; // 打开时的快照，用于只合并改动字段
+    bool m_recording = false;
     class QTabWidget* m_tabs = nullptr;
 
     // 常规

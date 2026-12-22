@@ -23,6 +23,8 @@ public:
     explicit AppController(QObject* parent = nullptr);
     ~AppController() override;
     void start();
+    // 第二实例唤起 / 托盘外入口：打开精灵小窗（精灵被关闭时先启用）
+    void showMainWindow();
 
 private slots:
     void snipRequested();
@@ -41,6 +43,8 @@ private slots:
 private:
     static QString withHotkey(const QString& text, const QString& key);
     QStringList registerHotkeys();
+    // 按当前热键与注册失败列表刷新托盘菜单标注
+    void updateTrayHotkeyLabels(const QStringList& failed);
     void applyLanguage();  // 应用 Qt 内置对话框翻译
     void applyProxy();     // 全局系统代理
     void showTextDialog(); // 创建（如有需要）并显示文字翻译窗口
@@ -50,6 +54,10 @@ private:
     HotkeyManager* m_hotkeys = nullptr;
     QSystemTrayIcon* m_tray = nullptr;
     QAction* m_spriteAction = nullptr;
+    QAction* m_snipAction = nullptr;
+    QAction* m_textAction = nullptr;
+    QAction* m_ocrAction = nullptr;
+    QAction* m_pinAction = nullptr;
     DesktopSprite* m_sprite = nullptr;
     CaptureOverlay* m_overlay = nullptr;
     SettingsDialog* m_settingsDlg = nullptr;
