@@ -23,8 +23,10 @@
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPen>
 #include <QScreen>
+#include <QStyle>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -72,115 +74,234 @@ void paintArrowHead(QPainter& p, const QPointF& tip, const QPointF& dir, qreal s
     p.restore();
 }
 
-// ---- 程序化绘制工具栏图标（无外部资源文件） ----
+// ---- 程序化绘制工具栏图标（24×24 逻辑网格，按多档分辨率输出保证清晰） ----
 enum IconId {
     IcSelect, IcRect, IcEllipse, IcLine, IcArrow, IcArrowBoth, IcPen, IcHighlight,
     IcMosaic, IcText, IcCopy, IcSave, IcPin, IcOcr, IcTranslate, IcClose, IcUndo, IcRedo,
 };
 
-QIcon makeIcon(IconId id)
+const QColor kIconInk(232, 234, 242);
+const QColor kIconFeature(143, 199, 255);
+
+// 在 24×24 坐标系内绘制单个图标；ink 为线条/填充色
+void paintToolIcon(QPainter& p, IconId id, const QColor& ink)
 {
-    QPixmap pm(32, 32);
-    pm.fill(Qt::transparent);
-    QPainter p(&pm);
-    p.setRenderHint(QPainter::Antialiasing);
-    QPen pen(QColor(232, 232, 240), 2);
+    QPen pen(ink, 1.8);
     pen.setCapStyle(Qt::RoundCap);
     pen.setJoinStyle(Qt::RoundJoin);
     p.setPen(pen);
     p.setBrush(Qt::NoBrush);
-    const qreal s = 1.0 / std::sqrt(2.0);
+    // 实心箭头头部
+    auto head = [&](const QPointF& tip, const QPointF& dir, qreal size) {
+        p.save();
+        p.setPen(Qt::NoPen);
+        p.setBrush(ink);
+        paintArrowHead(p, tip, dir, size);
+        p.restore();
+    };
+    const qreal s = std::sqrt(0.5);
     const QPointF d(s, -s);
+
     switch (id) {
     case IcSelect: {
+        // 经典鼠标指针（实心，便于与标注工具区分）
+        QPainterPath cur;
+        cur.moveTo(5.6, 3.0);
+        cur.lineTo(5.6, 19.2);
+        cur.lineTo(9.7, 15.4);
+        cur.lineTo(12.2, 21.0);
+        cur.lineTo(14.8, 19.8);
+        cur.lineTo(12.2, 14.3);
+        cur.lineTo(17.8, 14.0);
+        cur.closeSubpath();
         p.setPen(Qt::NoPen);
-        p.setBrush(QColor(232, 232, 240));
-        p.drawPolygon(QPolygonF{{10, 4}, {10, 26}, {15, 21}, {18, 28}, {21, 27}, {18, 20}, {24, 19}});
+        p.setBrush(ink);
+        p.drawPath(cur);
         break;
     }
-    case IcRect:    p.drawRect(6, 9, 20, 14); break;
-    case IcEllipse: p.drawEllipse(6, 9, 20, 14); break;
-    case IcLine:    p.drawLine(QPointF(7, 25), QPointF(25, 7)); break;
+    case IcRect:
+        p.drawRoundedRect(QRectF(4.2, 6.3, 15.6, 11.4), 1.8, 1.8);
+        break;
+    case IcEllipse:
+        p.drawEllipse(QRectF(4.2, 6.3, 15.6, 11.4));
+        break;
+    case IcLine:
+        p.drawLine(QPointF(5.5, 18.5), QPointF(18.5, 5.5));
+        break;
     case IcArrow:
-        p.drawLine(QPointF(8, 24), QPointF(24, 8));
-        p.setBrush(QColor(232, 232, 240));
-        paintArrowHead(p, QPointF(25, 7), d, 9);
+        p.drawLine(QPointF(6.5, 17.5), QPointF(15.6, 8.4));
+        head(QPointF(18.6, 5.4), d, 7.0);
         break;
     case IcArrowBoth:
-        p.drawLine(QPointF(9, 23), QPointF(23, 9));
-        p.setBrush(QColor(232, 232, 240));
-        paintArrowHead(p, QPointF(25, 7), d, 9);
-        paintArrowHead(p, QPointF(7, 25), -d, 9);
+        p.drawLine(QPointF(7.5, 16.5), QPointF(16.5, 7.5));
+        head(QPointF(18.8, 5.2), d, 7.0);
+        head(QPointF(5.2, 18.8), -d, 7.0);
         break;
-    case IcPen:
-        p.drawPolyline(QPolygonF{{5, 21}, {11, 26}, {17, 14}, {27, 6}});
+    case IcPen: {
+        QPainterPath path;
+        path.moveTo(4.0, 16.8);
+        path.cubicTo(6.8, 9.6, 9.8, 19.6, 12.6, 13.4);
+        path.cubicTo(14.0, 10.2, 16.2, 8.2, 20.2, 9.4);
+        p.drawPath(path);
         break;
+    }
     case IcHighlight: {
-        QPen hp(QColor(255, 220, 60, 190), 7);
+        QPen hp(QColor(255, 214, 64, 220), 6.0);
         hp.setCapStyle(Qt::RoundCap);
         p.setPen(hp);
-        p.drawLine(QPointF(6, 22), QPointF(26, 13));
+        p.drawLine(QPointF(5.6, 16.8), QPointF(14.8, 13.0));
+        p.setPen(pen);
+        p.drawLine(QPointF(15.0, 12.9), QPointF(19.6, 11.0));
         break;
     }
     case IcMosaic: {
         p.setPen(Qt::NoPen);
-        p.setBrush(QColor(120, 120, 130));
-        for (int gy = 0; gy < 4; ++gy)
-            for (int gx = 0; gx < 5; ++gx)
-                if ((gx + gy) % 2 == 0)
-                    p.drawRect(5 + gx * 5, 8 + gy * 4, 5, 4);
+        for (int r = 0; r < 3; ++r) {
+            for (int c = 0; c < 4; ++c) {
+                const bool on = (r + c) % 2 == 0;
+                p.setBrush(on ? ink : QColor(104, 110, 128));
+                p.drawRect(QRectF(4.0 + c * 4.0, 6.0 + r * 4.0, 4.0, 4.0));
+            }
+        }
         break;
     }
-    case IcText:
-        pen.setWidth(3);
-        p.setPen(pen);
-        p.drawLine(QPointF(8, 7), QPointF(24, 7));
-        p.drawLine(QPointF(16, 7), QPointF(16, 25));
+    case IcText: {
+        QPen tp(ink, 2.2);
+        tp.setCapStyle(Qt::RoundCap);
+        p.setPen(tp);
+        p.drawLine(QPointF(5.2, 6.0), QPointF(18.8, 6.0));
+        p.drawLine(QPointF(12.0, 6.0), QPointF(12.0, 18.4));
+        p.drawLine(QPointF(8.8, 18.6), QPointF(15.2, 18.6));
         break;
-    case IcCopy:
-        p.drawRect(10, 5, 15, 15);
-        p.drawRect(6, 11, 15, 15);
+    }
+    case IcCopy: {
+        QPainterPath back, front, cut;
+        back.addRoundedRect(QRectF(7.6, 4.2, 12.2, 12.2), 2.2, 2.2);
+        front.addRoundedRect(QRectF(4.2, 7.6, 12.2, 12.2), 2.2, 2.2);
+        cut.addRoundedRect(QRectF(2.6, 6.0, 15.4, 15.4), 3.2, 3.2);
+        p.drawPath(front);
+        p.drawPath(back.subtracted(cut));
         break;
+    }
     case IcSave:
-        p.drawLine(QPointF(16, 5), QPointF(16, 19));
-        p.setBrush(QColor(232, 232, 240));
-        paintArrowHead(p, QPointF(16, 22), QPointF(0, 1), 8);
-        p.setBrush(Qt::NoBrush);
-        p.drawLine(QPointF(7, 27), QPointF(25, 27));
+        p.drawLine(QPointF(12, 4.2), QPointF(12, 14.6));
+        head(QPointF(12, 17.6), QPointF(0, 1), 6.0);
+        {
+            QPainterPath tray;
+            tray.moveTo(4.6, 14.8);
+            tray.lineTo(4.6, 17.6);
+            tray.quadTo(4.6, 19.8, 6.8, 19.8);
+            tray.lineTo(17.2, 19.8);
+            tray.quadTo(19.4, 19.8, 19.4, 17.6);
+            tray.lineTo(19.4, 14.8);
+            p.drawPath(tray);
+        }
         break;
-    case IcPin:
-        p.drawEllipse(7, 5, 10, 10);
-        p.drawLine(QPointF(15, 13), QPointF(25, 24));
+    case IcPin: {
+        // 地图钉：明确表达“贴到屏幕上”，不再与放大镜混淆
+        QPainterPath pin;
+        pin.moveTo(12, 21);
+        pin.cubicTo(8.6, 17.3, 5.4, 13.8, 5.4, 9.8);
+        pin.cubicTo(5.4, 6.0, 8.3, 3.2, 12, 3.2);
+        pin.cubicTo(15.7, 3.2, 18.6, 6.0, 18.6, 9.8);
+        pin.cubicTo(18.6, 13.8, 15.4, 17.3, 12, 21);
+        pin.closeSubpath();
+        p.drawPath(pin);
+        p.setPen(Qt::NoPen);
+        p.setBrush(ink);
+        p.drawEllipse(QPointF(12, 9.7), 2.1, 2.1);
         break;
-    case IcOcr:
-        p.drawEllipse(6, 6, 13, 13);
-        p.drawLine(QPointF(17, 17), QPointF(26, 26));
+    }
+    case IcOcr: {
+        // 扫描取景框 + 多行文本：一眼识别为“OCR 文字提取”
+        QPainterPath corners;
+        corners.moveTo(3.0, 7.6);
+        corners.lineTo(3.0, 5.0);
+        corners.quadTo(3.0, 3.0, 5.0, 3.0);
+        corners.lineTo(7.6, 3.0);
+        corners.moveTo(16.4, 3.0);
+        corners.lineTo(19.0, 3.0);
+        corners.quadTo(21.0, 3.0, 21.0, 5.0);
+        corners.lineTo(21.0, 7.6);
+        corners.moveTo(3.0, 16.4);
+        corners.lineTo(3.0, 19.0);
+        corners.quadTo(3.0, 21.0, 5.0, 21.0);
+        corners.lineTo(7.6, 21.0);
+        corners.moveTo(16.4, 21.0);
+        corners.lineTo(19.0, 21.0);
+        corners.quadTo(21.0, 21.0, 21.0, 19.0);
+        corners.lineTo(21.0, 16.4);
+        p.drawPath(corners);
+
+        QPen linePen(ink, 2.0);
+        linePen.setCapStyle(Qt::RoundCap);
+        p.setPen(linePen);
+        p.drawLine(QPointF(7.6, 8.6), QPointF(16.4, 8.6));
+        p.drawLine(QPointF(7.6, 12.0), QPointF(14.6, 12.0));
+        p.drawLine(QPointF(7.6, 15.4), QPointF(12.8, 15.4));
         break;
+    }
     case IcTranslate: {
-        QFont f;
-        f.setPixelSize(15);
-        f.setBold(true);
-        p.setFont(f);
-        p.drawText(pm.rect(), Qt::AlignCenter, QStringLiteral("文A"));
+        // 对角线排布的 A / 文：与 OCR 扫描框区分开
+        QFont fa(QStringLiteral("Segoe UI"));
+        fa.setPixelSize(12);
+        fa.setBold(true);
+        p.setFont(fa);
+        p.setPen(ink);
+        p.drawText(QRectF(0.4, 1.0, 12.0, 12.0), Qt::AlignCenter, QStringLiteral("A"));
+        QFont fw(QStringLiteral("Microsoft YaHei UI"));
+        fw.setPixelSize(11);
+        fw.setBold(true);
+        p.setFont(fw);
+        p.drawText(QRectF(10.0, 9.8, 13.6, 13.0), Qt::AlignCenter, QStringLiteral("文"));
         break;
     }
     case IcClose:
-        p.drawLine(QPointF(9, 9), QPointF(23, 23));
-        p.drawLine(QPointF(23, 9), QPointF(9, 23));
+        p.drawLine(QPointF(6.8, 6.8), QPointF(17.2, 17.2));
+        p.drawLine(QPointF(17.2, 6.8), QPointF(6.8, 17.2));
         break;
-    case IcUndo:
-        p.drawArc(QRectF(6, 8, 20, 16), 20 * 16, 230 * 16);
-        p.setBrush(QColor(232, 232, 240));
-        paintArrowHead(p, QPointF(25, 12), QPointF(1, 0), 7);
-        break;
-    case IcRedo:
-        p.drawArc(QRectF(6, 8, 20, 16), -50 * 16, 230 * 16);
-        p.setBrush(QColor(232, 232, 240));
-        paintArrowHead(p, QPointF(7, 12), QPointF(-1, 0), 7);
+    case IcUndo: {
+        QPainterPath arc;
+        arc.moveTo(4.2, 9.0);
+        arc.lineTo(13.2, 9.0);
+        arc.cubicTo(16.6, 9.0, 19.2, 11.5, 19.2, 14.7);
+        arc.cubicTo(19.2, 17.9, 16.6, 20.4, 13.2, 20.4);
+        arc.lineTo(9.5, 20.4);
+        p.drawPath(arc);
+        p.drawLine(QPointF(8.2, 5.0), QPointF(4.2, 9.0));
+        p.drawLine(QPointF(8.2, 13.0), QPointF(4.2, 9.0));
         break;
     }
-    p.end();
-    return QIcon(pm);
+    case IcRedo: {
+        QPainterPath arc;
+        arc.moveTo(19.8, 9.0);
+        arc.lineTo(10.8, 9.0);
+        arc.cubicTo(7.4, 9.0, 4.8, 11.5, 4.8, 14.7);
+        arc.cubicTo(4.8, 17.9, 7.4, 20.4, 10.8, 20.4);
+        arc.lineTo(14.5, 20.4);
+        p.drawPath(arc);
+        p.drawLine(QPointF(15.8, 5.0), QPointF(19.8, 9.0));
+        p.drawLine(QPointF(15.8, 13.0), QPointF(19.8, 9.0));
+        break;
+    }
+    }
+}
+
+QIcon makeIcon(IconId id, const QColor& ink = kIconInk)
+{
+    QIcon ic;
+    for (int px : {20, 40, 60, 80}) {
+        QPixmap pm(px, px);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setRenderHint(QPainter::TextAntialiasing);
+        p.scale(px / 24.0, px / 24.0);
+        paintToolIcon(p, id, ink);
+        p.end();
+        ic.addPixmap(pm);
+    }
+    return ic;
 }
 
 QIcon iconForTool(CaptureOverlay::Tool t)
@@ -350,31 +471,41 @@ void CaptureOverlay::buildToolbar()
     auto* bar = new QFrame(this);
     bar->setObjectName(QStringLiteral("capToolbar"));
     bar->setStyleSheet(QStringLiteral(
-        "#capToolbar { background:#22242C; border:1px solid #363A47; border-radius:10px; }"
-        "#capToolbar QToolButton { background:transparent; border:none; border-radius:6px; }"
-        "#capToolbar QToolButton:hover { background:#30333E; }"
-        "#capToolbar QToolButton:pressed { background:#3C4150; }"
+        "#capToolbar { background:#1E212A; border:1px solid #363B4A; border-radius:12px; }"
+        "#capToolbar QToolButton { background:transparent; border:none; border-radius:8px; }"
+        "#capToolbar QToolButton:hover { background:#2C303C; }"
+        "#capToolbar QToolButton:pressed { background:#3A3F4E; }"
         "#capToolbar QToolButton:checked { background:#2D88FF; }"
+        "#capToolbar QToolButton:checked:hover { background:#3D92FF; }"
         "#capToolbar QToolButton:disabled { background:transparent; }"
-        "#capToolbar QToolButton::menu-indicator { subcontrol-position: right bottom;"
-        "  subcontrol-origin: padding; width:6px; height:6px;"
-        "  background:#9A9AAB; border-radius:1px; image:none; }"
-        "#capToolbar QFrame[divider=\"true\"] { background:#3B3F4C; }"));
+        "#capToolbar QToolButton[feature=\"true\"] { background:#22344F; }"
+        "#capToolbar QToolButton[feature=\"true\"]:hover { background:#2B4569; }"
+        "#capToolbar QToolButton[feature=\"true\"]:pressed { background:#345582; }"
+        "#capToolbar QToolButton#capClose:hover { background:#C94141; }"
+        "#capToolbar QToolButton#capClose:pressed { background:#A83232; }"
+        "#capToolbar QToolButton[groupBtn=\"true\"] { padding-right:5px; }"
+        "#capToolbar QToolButton[groupBtn=\"true\"]::menu-button {"
+        "  width:13px; border:none; background:transparent; }"
+        "#capToolbar QToolButton[groupBtn=\"true\"]::menu-indicator {"
+        "  image:none; width:0px; height:0px; }"
+        "#capToolbar QFrame[divider=\"true\"] { background:#3B4050; }"));
     auto* shadow = new QGraphicsDropShadowEffect(bar);
-    shadow->setBlurRadius(26);
-    shadow->setOffset(0, 5);
-    shadow->setColor(QColor(0, 0, 0, 120));
+    shadow->setBlurRadius(30);
+    shadow->setOffset(0, 6);
+    shadow->setColor(QColor(0, 0, 0, 140));
     bar->setGraphicsEffect(shadow);
     auto* row = new QHBoxLayout(bar);
-    row->setContentsMargins(6, 4, 6, 4);
+    row->setContentsMargins(7, 5, 7, 5);
     row->setSpacing(2);
+    const QSize kBtnSize(34, 34);
+    const QSize kIconSize(20, 20);
 
     // 通用按钮工厂（纯图标）
-    auto mk = [this, bar, &row](const QIcon& icon, const QString& tip, bool checkable) {
+    auto mk = [this, bar, &row, kBtnSize, kIconSize](const QIcon& icon, const QString& tip, bool checkable) {
         auto* b = new QToolButton(bar);
         b->setIcon(icon);
-        b->setIconSize(QSize(20, 20));
-        b->setFixedSize(QSize(32, 32));
+        b->setIconSize(kIconSize);
+        b->setFixedSize(kBtnSize);
         b->setToolTip(tip);
         b->setCursor(Qt::PointingHandCursor);
         b->setCheckable(checkable);
@@ -382,22 +513,23 @@ void CaptureOverlay::buildToolbar()
         return b;
     };
     auto divider = [bar, &row]() {
-        row->addSpacing(3);
+        row->addSpacing(4);
         auto* d = new QFrame(bar);
         d->setProperty("divider", true);
-        d->setFixedSize(1, 20);
+        d->setFixedSize(1, 22);
         row->addWidget(d);
-        row->addSpacing(3);
+        row->addSpacing(4);
     };
-    // 分组按钮（主键=上次子工具，右下角标展开二级菜单）
-    auto mkGroup = [this, bar, &row](QToolButton** btn, const QString& tip) {
+    // 分组按钮（主键=上次子工具，右侧小箭头展开二级菜单）
+    auto mkGroup = [this, bar, &row, kBtnSize, kIconSize](QToolButton** btn, const QString& tip) {
         auto* b = new QToolButton(bar);
-        b->setIconSize(QSize(20, 20));
-        b->setFixedSize(QSize(32, 32));
+        b->setIconSize(kIconSize);
+        b->setFixedSize(kBtnSize);
         b->setToolTip(tip);
         b->setCursor(Qt::PointingHandCursor);
         b->setCheckable(true);
         b->setPopupMode(QToolButton::MenuButtonPopup);
+        b->setProperty("groupBtn", true);
         row->addWidget(b);
         *btn = b;
     };
@@ -456,8 +588,9 @@ void CaptureOverlay::buildToolbar()
     m_colorBtn = new QToolButton(bar);
     m_colorBtn->setToolTip(QStringLiteral("颜色（含自定义）"));
     m_colorBtn->setCursor(Qt::PointingHandCursor);
-    m_colorBtn->setFixedSize(QSize(32, 32));
+    m_colorBtn->setFixedSize(kBtnSize);
     m_colorBtn->setPopupMode(QToolButton::InstantPopup);
+    m_colorBtn->setProperty("groupBtn", true);
     {
         auto* menu = new QMenu(m_colorBtn);
         const QColor colors[] = {
@@ -500,8 +633,9 @@ void CaptureOverlay::buildToolbar()
     m_widthBtn = new QToolButton(bar);
     m_widthBtn->setToolTip(QStringLiteral("笔宽 / 字号"));
     m_widthBtn->setCursor(Qt::PointingHandCursor);
-    m_widthBtn->setFixedSize(QSize(32, 32));
+    m_widthBtn->setFixedSize(kBtnSize);
     m_widthBtn->setPopupMode(QToolButton::InstantPopup);
+    m_widthBtn->setProperty("groupBtn", true);
     {
         auto* menu = new QMenu(m_widthBtn);
         const std::pair<int, const char*> ws[] = {
@@ -531,19 +665,47 @@ void CaptureOverlay::buildToolbar()
 
     divider();
 
-    // ---- 动作 ----
-    struct Item { IconId ic; const char* tip; void (CaptureOverlay::*slot)(); };
-    const Item items[] = {
-        {IcCopy,      "复制到剪贴板（Enter/双击）", &CaptureOverlay::onCopy },
-        {IcSave,      "保存为文件（Ctrl+S）",      &CaptureOverlay::onSave },
-        {IcPin,       "原位贴到屏幕上",            &CaptureOverlay::onPin },
-        {IcOcr,       "识别图中文字",              &CaptureOverlay::onOcr },
-        {IcTranslate, "识别并翻译（截图翻译）",    &CaptureOverlay::onTranslate },
-        {IcClose,     "取消（Esc）",               &CaptureOverlay::onCancel },
+    // ---- 动作：复制 / 保存 / 贴图 | OCR 文字提取 / 截图翻译 | 取消 ----
+    struct Item {
+        IconId ic; const char* tip; void (CaptureOverlay::*slot)();
+        bool feature = false; bool close = false;
     };
+    const Item items[] = {
+        {IcCopy,      "复制到剪贴板（Enter / 双击）", &CaptureOverlay::onCopy },
+        {IcSave,      "保存为文件（Ctrl+S）",         &CaptureOverlay::onSave },
+        {IcPin,       "贴图到屏幕（Pin）",            &CaptureOverlay::onPin },
+        {IcOcr,       "OCR 文字提取（识别选区文字）",  &CaptureOverlay::onOcr,       true },
+        {IcTranslate, "截图翻译（识别并翻译）",        &CaptureOverlay::onTranslate, true },
+        {IcClose,     "取消（Esc）",                  &CaptureOverlay::onCancel,    false, true },
+    };
+    int itemIdx = 0;
     for (const auto& it : items) {
-        auto* b = mk(makeIcon(it.ic), QString::fromUtf8(it.tip), false);
+        if (itemIdx == 3)
+            divider();   // 把 OCR / 翻译作为独立功能组突出显示
+        auto* b = mk(makeIcon(it.ic, it.feature ? kIconFeature : kIconInk),
+                     QString::fromUtf8(it.tip), false);
+        if (it.feature)
+            b->setProperty("feature", true);
+        if (it.close)
+            b->setObjectName(QStringLiteral("capClose"));
         connect(b, &QToolButton::clicked, this, it.slot);
+        if (it.feature)
+            b->style()->unpolish(b), b->style()->polish(b);
+        ++itemIdx;
+    }
+
+    // 带二级菜单的按钮右下角叠放小箭头（自行绘制，位置稳定可见）
+    const QPixmap chevron = QPixmap(QStringLiteral(":/icons/chevron-down.png"))
+                                .scaled(8, 8, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    for (QToolButton* b : bar->findChildren<QToolButton*>()) {
+        if (!b->property("groupBtn").toBool())
+            continue;
+        auto* tip = new QLabel(b);
+        tip->setPixmap(chevron);
+        tip->setStyleSheet(QStringLiteral("background:transparent;"));
+        tip->setAttribute(Qt::WA_TransparentForMouseEvents);
+        tip->adjustSize();
+        tip->move(b->width() - tip->width() - 2, b->height() - tip->height() - 3);
     }
 
     bar->adjustSize();

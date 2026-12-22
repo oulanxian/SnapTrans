@@ -46,6 +46,13 @@ set(SNAPTRANS_HEADERS
 )
 
 add_executable(SnapTrans WIN32 ${SNAPTRANS_SOURCES} ${SNAPTRANS_HEADERS})
+# 工具栏下拉箭头等小图标（由截图工具栏 QSS 引用）
+qt_add_resources(SnapTrans "snaptrans_icons"
+    PREFIX "/icons"
+    BASE "resources/icons"
+    FILES
+        resources/icons/chevron-down.png
+        resources/icons/chevron-down@2x.png)
 target_include_directories(SnapTrans PRIVATE ${LWPPOCR_DIR}/include)
 target_link_libraries(SnapTrans PRIVATE
     Qt6::Widgets Qt6::Network Qt6::Concurrent dwmapi

@@ -91,6 +91,7 @@ src/                    主程序源码
   appsettings.*         配置读写
   systemoptions.*       开机自启、配置备份、管理员重启
 selftest/               控制台自测
+resources/icons/        工具栏小图标（经 Qt 资源系统内嵌进 exe）
 third_party/lwppocr/    lw.PPOCR.C 头文件、导入库、运行时 DLL 与许可证
 models/ppocrv6/         PP-OCRv6 Small 检测/方向/识别模型
 ```
