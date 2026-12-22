@@ -459,23 +459,37 @@ void DictionaryCard::buildUi()
     lay->setContentsMargins(14, 12, 14, 12);
     lay->setSpacing(7);
 
+    // 头部两行：第一行单词+音标+来源，第二行发音/收藏右对齐。
+    // 单行挤排时按钮与长单词互相挤压截断，两行后各种长度都完整。
     auto* head = new QHBoxLayout;
     m_wordLabel = new QLabel(card);
     m_wordLabel->setObjectName(QStringLiteral("vocabWord"));
     m_wordLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_wordLabel->setWordWrap(true); // 超长单词换行而非截断
+    m_wordLabel->setMinimumWidth(0);
+    m_wordLabel->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     m_phoneticLabel = new QLabel(card);
     m_phoneticLabel->setObjectName(QStringLiteral("vocabPhonetic"));
+    m_phoneticLabel->setWordWrap(true);
     m_sourceBadge = UiStyle::badge(QString(), card);
+    head->addWidget(m_wordLabel, 1);
+    head->addWidget(m_phoneticLabel);
+    head->addWidget(m_sourceBadge);
+    lay->addLayout(head);
+
+    auto* actions = new QHBoxLayout;
     m_speakBtn = UiStyle::ghostButton(QStringLiteral("发音"), card);
     m_speakBtn->setToolTip(QStringLiteral("朗读这个单词（系统语音合成）"));
     m_collectBtn = UiStyle::primaryButton(QStringLiteral("收藏到生词本"), card);
-    head->addWidget(m_wordLabel);
-    head->addWidget(m_phoneticLabel);
-    head->addStretch(1);
-    head->addWidget(m_sourceBadge);
-    head->addWidget(m_speakBtn);
-    head->addWidget(m_collectBtn);
-    lay->addLayout(head);
+    // 按钮按文案实测设最小宽度，布局压缩时不截字
+    for (QPushButton* b : {m_speakBtn, m_collectBtn}) {
+        b->setMinimumWidth(b->fontMetrics().horizontalAdvance(b->text()) + 36);
+        b->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    }
+    actions->addStretch(1);
+    actions->addWidget(m_speakBtn);
+    actions->addWidget(m_collectBtn);
+    lay->addLayout(actions);
 
     m_meaningsLabel = bodyLabel(QString(), card);
     m_exampleLabel = bodyLabel(QString(), card);
@@ -1437,7 +1451,8 @@ QWidget* showDictionaryPopup(const QString& word, const QString& context,
     auto* esc = new QShortcut(QKeySequence(Qt::Key_Escape), popup);
     QObject::connect(esc, &QShortcut::activated, popup, &QWidget::close);
 
-    popup->setFixedWidth(400);
+    popup->setMinimumWidth(420);
+    popup->setMaximumWidth(560);
     popup->adjustSize();
     QPoint pos = atGlobal + QPoint(12, 12);
     if (QScreen* screen = QGuiApplication::screenAt(atGlobal)) {

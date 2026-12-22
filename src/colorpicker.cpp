@@ -2,6 +2,7 @@
 
 #include <QClipboard>
 #include <QCursor>
+#include <QFontMetrics>
 #include <QGuiApplication>
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -168,7 +169,13 @@ void ColorPickerOverlay::paintEvent(QPaintEvent*)
     const int gridSide = (kGridHalf * 2 + 1) * kCell;
     const int pad = 10;
     const int infoH = 58;
-    const QSize cardSize(gridSide + pad * 2, gridSide + infoH + pad * 2);
+    // 卡片宽度按底部提示文案实测加宽，避免右端截断（不同字体度量下都完整）
+    QFont hintFont = font();
+    hintFont.setPixelSize(12);
+    const QString hint = QStringLiteral("单击复制 HEX · Shift+单击复制 RGB · Esc 取消");
+    const int hintW = QFontMetrics(hintFont).horizontalAdvance(hint);
+    const int cardW = qMax(gridSide, hintW) + pad * 2;
+    const QSize cardSize(cardW, gridSide + infoH + pad * 2);
     QPoint cardPos(qRound(cursorLocal.x()) + 24, qRound(cursorLocal.y()) + 24);
     if (cardPos.x() + cardSize.width() > width() - 8)
         cardPos.setX(qRound(cursorLocal.x()) - 24 - cardSize.width());
@@ -183,7 +190,7 @@ void ColorPickerOverlay::paintEvent(QPaintEvent*)
     p.drawRoundedRect(card, 12, 12);
 
     // 像素网格：逐格填色（最近邻），越界格填棋盘灰
-    const QRect grid(card.x() + pad, card.y() + pad, gridSide, gridSide);
+    const QRect grid(card.x() + (card.width() - gridSide) / 2, card.y() + pad, gridSide, gridSide);
     for (int gy = -kGridHalf; gy <= kGridHalf; ++gy) {
         for (int gx = -kGridHalf; gx <= kGridHalf; ++gx) {
             const QPoint src(m_cursorPhys.x() + gx, m_cursorPhys.y() + gy);
@@ -237,7 +244,7 @@ void ColorPickerOverlay::paintEvent(QPaintEvent*)
     p.drawText(QRect(swatch.right() + 10, infoY + 20, card.width() - pad * 2 - 44, 18),
                Qt::AlignLeft | Qt::AlignVCenter,
                QStringLiteral("RGB %1, %2, %3").arg(cur.red()).arg(cur.green()).arg(cur.blue()));
+    p.setFont(hintFont);
     p.drawText(QRect(card.x() + pad, card.bottom() - pad - 16, card.width() - pad * 2, 16),
-               Qt::AlignLeft | Qt::AlignVCenter,
-               QStringLiteral("单击复制 HEX · Shift+单击复制 RGB · Esc 取消"));
+               Qt::AlignLeft | Qt::AlignVCenter, hint);
 }
