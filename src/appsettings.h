@@ -10,6 +10,7 @@ public:
     QString hotkeyTextTrans = QStringLiteral("Ctrl+Alt+T");     // 打开文字翻译窗口
     QString hotkeyOcrClipboard = QStringLiteral("Ctrl+Alt+O");  // OCR 提取剪贴板图片
     QString saveDir;                                    // 空 = 图片/SnapTrans
+    QString ocrModel = QStringLiteral("small");          // OCR 模型等级：tiny | small | medium
     QString translator = QStringLiteral("local");   // local | google_free | deepl | baidu | mymemory
     QString targetLang = QStringLiteral("zh");
     QString fallbackLang = QStringLiteral("en");
@@ -21,6 +22,7 @@ public:
 
     // 常规
     QString language = QStringLiteral("system");        // system | zh | en
+    bool desktopSprite = true;                          // 显示桌面精灵（右下角悬浮小助手）
     QString autoStart = QStringLiteral("off");          // off | user（注册表）| admin（计划任务，免UAC）
     bool autoBackupConfig = true;                       // 退出时自动备份配置
 

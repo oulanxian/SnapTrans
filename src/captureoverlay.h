@@ -42,6 +42,9 @@ public:
 
 signals:
     void finished();
+    // 截图工具栏的 OCR / 截图翻译：交给主控决定显示在桌面精灵小窗或独立结果面板
+    void ocrRequested(const QImage& image, const QPoint& atGlobal);
+    void translateRequested(const QImage& image, const QPoint& atGlobal);
 
 protected:
     void paintEvent(QPaintEvent*) override;

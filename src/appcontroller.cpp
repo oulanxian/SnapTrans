@@ -1,14 +1,18 @@
 #include "appcontroller.h"
 
 #include "captureoverlay.h"
+#include "desktopsprite.h"
 #include "hotkeys.h"
+#include "ocr.h"
 #include "ocrtoolwindow.h"
 #include "pinwindow.h"
+#include "resultpanel.h"
 #include "settingsdialog.h"
 #include "systemoptions.h"
 #include "texttranslatedialog.h"
 #include "uistyle.h"
 
+#include <QAction>
 #include <QApplication>
 #include <QClipboard>
 #include <QCursor>
@@ -19,6 +23,7 @@
 #include <QMimeData>
 #include <QNetworkProxyFactory>
 #include <QScreen>
+#include <QSignalBlocker>
 #include <QSystemTrayIcon>
 #include <QTranslator>
 #include <QUrl>
@@ -37,7 +42,11 @@ AppController::AppController(QObject* parent)
             this, &AppController::ocrClipboardRequested);
 }
 
-AppController::~AppController() = default;
+AppController::~AppController()
+{
+    delete m_sprite;
+    m_sprite = nullptr;
+}
 
 QString AppController::withHotkey(const QString& text, const QString& key)
 {
@@ -57,6 +66,7 @@ QStringList AppController::registerHotkeys()
 void AppController::start()
 {
     m_settings.load();
+    OcrEngine::setModelVariant(m_settings.ocrModel);
     applyLanguage();
     applyProxy();
 
@@ -67,6 +77,15 @@ void AppController::start()
     });
 
     const QStringList failed = registerHotkeys();
+
+    // 桌面精灵：常驻右下角，点击展开小窗直接 OCR / 翻译
+    m_sprite = new DesktopSprite(&m_settings);
+    connect(m_sprite, &DesktopSprite::screenshotRequested, this, &AppController::snipRequested);
+    connect(m_sprite, &DesktopSprite::ocrClipboardRequested, this, &AppController::ocrClipboardRequested);
+    connect(m_sprite, &DesktopSprite::textWindowRequested, this, &AppController::textTranslateRequested);
+    connect(m_sprite, &DesktopSprite::settingsRequested, this, &AppController::openSettings);
+    connect(m_sprite, &DesktopSprite::hideRequested, this, [this] { setSpriteEnabled(false); });
+    connect(m_sprite, &DesktopSprite::quitRequested, this, &AppController::quitApp);
 
     m_tray = new QSystemTrayIcon(UiStyle::appIcon(), this);
     m_tray->setToolTip(QStringLiteral("SnapTrans · 截图 / OCR / 翻译"));
@@ -80,6 +99,16 @@ void AppController::start()
                     this, &AppController::ocrClipboardRequested);
     menu->addAction(withHotkey(QStringLiteral("贴图：剪贴板图像"), m_settings.hotkeyPinClipboard),
                     this, &AppController::pinClipboardRequested);
+    m_spriteAction = menu->addAction(QStringLiteral("显示桌面精灵"));
+    m_spriteAction->setCheckable(true);
+    m_spriteAction->setChecked(m_settings.desktopSprite);
+    connect(m_spriteAction, &QAction::toggled, this, &AppController::setSpriteEnabled);
+    menu->addAction(QStringLiteral("打开精灵小窗"), this, [this] {
+        if (!m_settings.desktopSprite)
+            setSpriteEnabled(true);
+        if (m_sprite)
+            m_sprite->openPanel();
+    });
     menu->addSeparator();
     menu->addAction(QStringLiteral("设置…"), this, &AppController::openSettings);
     menu->addAction(QStringLiteral("打开保存目录"), this, &AppController::openSaveDir);
@@ -100,6 +129,9 @@ void AppController::start()
 
     m_tray->show();
 
+    if (m_settings.desktopSprite)
+        m_sprite->showSprite();
+
     if (!failed.isEmpty()) {
         m_tray->showMessage(QStringLiteral("SnapTrans 热键注册失败"),
                             QStringLiteral("热键 “%1” 可能被其他程序占用（如 Snipaste），"
@@ -109,7 +141,8 @@ void AppController::start()
     } else {
         m_tray->showMessage(QStringLiteral("SnapTrans 已运行"),
                             QStringLiteral("%1 截图 · %2 文字翻译 · %3 OCR 提取\n"
-                                           "截图后可用：复制 / 保存 / 贴图 / OCR / 翻译")
+                                           "截图后可用：复制 / 保存 / 贴图 / OCR / 翻译\n"
+                                           "右下角精灵小窗：直接 OCR 与翻译")
                                 .arg(m_settings.hotkeySnip, m_settings.hotkeyTextTrans,
                                      m_settings.hotkeyOcrClipboard),
                             QSystemTrayIcon::Information, 5000);
@@ -129,6 +162,26 @@ void AppController::snipRequested()
     connect(m_overlay, &CaptureOverlay::finished, this, [this] {
         m_overlay = nullptr; // 对象在 finish() 中已 deleteLater
     });
+    connect(m_overlay, &CaptureOverlay::ocrRequested, this,
+            [this](const QImage& img, const QPoint& at) {
+                if (m_sprite && m_settings.desktopSprite) {
+                    m_sprite->recognizeImage(img, false);
+                } else {
+                    auto* panel = new OcrResultPanel(img, at);
+                    panel->show();
+                    panel->raise();
+                }
+            });
+    connect(m_overlay, &CaptureOverlay::translateRequested, this,
+            [this](const QImage& img, const QPoint& at) {
+                if (m_sprite && m_settings.desktopSprite) {
+                    m_sprite->recognizeImage(img, true);
+                } else {
+                    auto* panel = new TranslateResultPanel(img, &m_settings, at);
+                    panel->show();
+                    panel->raise();
+                }
+            });
 }
 
 void AppController::pinClipboardRequested()
@@ -189,6 +242,7 @@ void AppController::showOcrDialog()
     }
     if (m_ocrDlg->isMinimized())
         m_ocrDlg->showNormal();
+    m_ocrDlg->refreshModelInfo();
     m_ocrDlg->show();
     m_ocrDlg->raise();
     m_ocrDlg->activateWindow();
@@ -196,8 +250,31 @@ void AppController::showOcrDialog()
 
 void AppController::ocrClipboardRequested()
 {
+    if (m_sprite && m_settings.desktopSprite) {
+        m_sprite->recognizeClipboard();
+        return;
+    }
     showOcrDialog();
     m_ocrDlg->recognizeClipboard();
+}
+
+void AppController::setSpriteEnabled(bool on)
+{
+    m_settings.desktopSprite = on;
+    m_settings.sync();
+    if (m_sprite) {
+        m_sprite->refreshSettings();
+        if (on)
+            m_sprite->showSprite();
+        else {
+            m_sprite->collapsePanel();
+            m_sprite->hide();
+        }
+    }
+    if (m_spriteAction) {
+        const QSignalBlocker blocker(m_spriteAction);
+        m_spriteAction->setChecked(on);
+    }
 }
 
 // ---------------------------------------------------------------- 设置 / 配置
@@ -205,6 +282,22 @@ void AppController::ocrClipboardRequested()
 void AppController::reloadSettings()
 {
     m_settings.load();
+    OcrEngine::setModelVariant(m_settings.ocrModel);
+    if (m_ocrDlg)
+        m_ocrDlg->refreshModelInfo();
+    if (m_sprite) {
+        m_sprite->refreshSettings();
+        if (m_settings.desktopSprite)
+            m_sprite->showSprite();
+        else {
+            m_sprite->collapsePanel();
+            m_sprite->hide();
+        }
+    }
+    if (m_spriteAction) {
+        const QSignalBlocker blocker(m_spriteAction);
+        m_spriteAction->setChecked(m_settings.desktopSprite);
+    }
     applyLanguage();
     applyProxy();
     SystemOptions::applyAutoStart(m_settings.autoStart, QCoreApplication::applicationFilePath());

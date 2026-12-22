@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "family": "PP-OCRv6",
+  "variant": "medium",
+  "model_id": "ppocrv6-medium",
+  "model_revision": "1.4.0",
+  "asset_set_id": "6d37f44de03a8fbd",
+  "runtime_status": "analysis-only",
+  "lwm_format_version": "0.1",
+  "minimum_runtime_version": "1.0.0",
+  "models": {
+    "det": "det.lwm",
+    "cls": "cls.lwm",
+    "rec": "rec.lwm"
+  },
+  "dictionary": "ppocr_keys.txt",
+  "checksums": {
+    "det.lwm": "a045a6feace42b75eff1adfd4ce270cdca7829ced632fad089ed2d49170ceec8",
+    "cls.lwm": "d426c23f4758c9f21c5cbd0550ea9b90f1e7c0dd0289e1541e9754dee2e6ed61",
+    "rec.lwm": "e0e8ce831d153d5c97395ec93009fc422cf47b9bcd1d6d7b5456c465b0456eaf",
+    "ppocr_keys.txt": "118d0f0714ad2a37668c23d6541f2c3feb65b8214041265b567f7fd5b3365d8e"
+  },
+  "recommended": {
+    "rec": {
+      "adaptive_width": true,
+      "max_width": 960
+    }
+  }
+}

@@ -2,7 +2,6 @@
 
 #include "appsettings.h"
 #include "pinwindow.h"
-#include "resultpanel.h"
 
 #include <QBuffer>
 #include <QButtonGroup>
@@ -1556,9 +1555,7 @@ void CaptureOverlay::onOcr()
     if (img.isNull())
         return;
     const QPoint at = mapToGlobal(normalizedSel().topRight()) + QPoint(16, 0);
-    auto* panel = new OcrResultPanel(img, at);
-    panel->show();
-    panel->raise();
+    emit ocrRequested(img, at);
     finish();
 }
 
@@ -1568,9 +1565,7 @@ void CaptureOverlay::onTranslate()
     if (img.isNull())
         return;
     const QPoint at = mapToGlobal(normalizedSel().topRight()) + QPoint(16, 0);
-    auto* panel = new TranslateResultPanel(img, m_settings, at);
-    panel->show();
-    panel->raise();
+    emit translateRequested(img, at);
     finish();
 }
 

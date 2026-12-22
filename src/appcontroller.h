@@ -6,8 +6,10 @@
 #include "appsettings.h"
 
 class CaptureOverlay;
+class DesktopSprite;
 class HotkeyManager;
 class OcrToolWindow;
+class QAction;
 class QSystemTrayIcon;
 class QTranslator;
 class SettingsDialog;
@@ -27,6 +29,7 @@ private slots:
     void pinClipboardRequested();
     void textTranslateRequested();
     void ocrClipboardRequested();
+    void setSpriteEnabled(bool on);
     void reloadSettings();
     void openSettings();
     void editConfig();
@@ -46,6 +49,8 @@ private:
     AppSettings m_settings;
     HotkeyManager* m_hotkeys = nullptr;
     QSystemTrayIcon* m_tray = nullptr;
+    QAction* m_spriteAction = nullptr;
+    DesktopSprite* m_sprite = nullptr;
     CaptureOverlay* m_overlay = nullptr;
     SettingsDialog* m_settingsDlg = nullptr;
     QTranslator* m_qtTranslator = nullptr;

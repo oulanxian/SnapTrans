@@ -20,8 +20,9 @@ struct OcrResult
     QString joined() const;     // 按行拼接
 };
 
-// 本地 PP-OCRv6 推理（lw.PPOCR.C，纯 C 运行时 + PP-OCRv6 Small 模型，离线）
-// 模型目录：<exe>/models/ppocrv6（也支持上级目录，便于在 build 目录直接运行）
+// 本地 PP-OCRv6 推理（lw.PPOCR.C，纯 C 运行时 + PP-OCRv6 Tiny / Small / Medium 模型，离线）
+// 模型目录：<exe>/models/ppocrv6-<tier>（也支持上级目录，便于在 build 目录直接运行；
+// 兼容旧目录 models/ppocrv6 作为 Small 模型）
 class OcrEngine
 {
 public:
@@ -33,6 +34,13 @@ public:
     static bool hasEnglishRecognizer();
     // 模型缺失时的提示文案；正常运行时返回空串
     static QString accuracyTip();
+
+    // 模型等级："tiny" | "small" | "medium"（默认 "small"，无效值回退 small）
+    // 切换后释放旧模型，下一次识别时加载新模型；线程安全
+    static void setModelVariant(const QString& variant);
+    static QString modelVariant();          // 当前配置的等级（已规范化）
+    static QString modelDisplayName();      // 如 "PP-OCRv6 Small"
+
     // 实际使用的模型目录（找不到时为空）
     static QString modelDir();
 };

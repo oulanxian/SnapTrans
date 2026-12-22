@@ -50,11 +50,13 @@ OcrToolWindow::OcrToolWindow(QWidget* parent)
     auto* titles = new QVBoxLayout;
     titles->setSpacing(2);
     titles->addWidget(UiStyle::title(QStringLiteral("OCR 文字提取"), this));
-    titles->addWidget(UiStyle::subtitle(
-        QStringLiteral("离线 PP-OCRv6 模型 · 图片不上传 · 识别结果可编辑后复制或导出"), this));
+    m_subtitle = UiStyle::subtitle(QString(), this);
+    titles->addWidget(m_subtitle);
     head->addLayout(titles);
     head->addStretch(1);
-    head->addWidget(UiStyle::badge(QStringLiteral("本地离线 · PP-OCRv6"), this), 0, Qt::AlignVCenter);
+    m_badge = UiStyle::badge(QString(), this);
+    head->addWidget(m_badge, 0, Qt::AlignVCenter);
+    refreshModelInfo();
     root->addLayout(head);
 
     // ---------------- 工具栏 ----------------
@@ -243,8 +245,19 @@ bool OcrToolWindow::loadImage(const QImage& image, const QString& sourceLabel)
     return true;
 }
 
+void OcrToolWindow::refreshModelInfo()
+{
+    const QString name = OcrEngine::modelDisplayName();
+    if (m_subtitle)
+        m_subtitle->setText(
+            QStringLiteral("离线 %1 模型 · 图片不上传 · 识别结果可编辑后复制或导出").arg(name));
+    if (m_badge)
+        m_badge->setText(QStringLiteral("本地离线 · %1").arg(name));
+}
+
 void OcrToolWindow::startOcr()
 {
+    refreshModelInfo();
     if (m_image.isNull()) {
         setStatus(QStringLiteral("还没有图片：请粘贴（Ctrl+V）、打开或拖入一张图片"), true);
         return;

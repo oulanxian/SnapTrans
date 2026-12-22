@@ -9,7 +9,7 @@ class QSpinBox;
 
 class AppSettings;
 
-// 设置界面：常规 / 快捷键 / 翻译 / 网络 / 保存
+// 设置界面：常规 / 快捷键 / OCR / 翻译 / 网络 / 保存
 class SettingsDialog : public QDialog
 {
 public:
@@ -18,6 +18,7 @@ public:
 private:
     void buildGeneralTab();
     void buildHotkeyTab();
+    void buildOcrTab();
     void buildTranslateTab();
     void buildNetworkTab();
     void buildSaveTab();
@@ -28,6 +29,7 @@ private:
 
     // 常规
     QComboBox* m_language = nullptr;
+    QCheckBox* m_desktopSprite = nullptr;
     QComboBox* m_autoStart = nullptr;
     QCheckBox* m_autoBackup = nullptr;
     QPushButton* m_backupNow = nullptr;
@@ -37,6 +39,9 @@ private:
     QPushButton* m_pinKeyBtn = nullptr;
     QPushButton* m_textKeyBtn = nullptr;
     QPushButton* m_ocrKeyBtn = nullptr;
+
+    // OCR
+    QComboBox* m_ocrModel = nullptr;
 
     // 翻译
     QComboBox* m_engine = nullptr;

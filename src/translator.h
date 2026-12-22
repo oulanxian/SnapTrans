@@ -26,6 +26,8 @@ public:
     // 当源语言与目标语言相同时会自动改用 fallbackLang；同一文本会命中内存缓存
     void translate(const QString& text, const QString& sourceLang,
                    const QString& targetLang, const QString& fallbackLang);
+    // 取消正在进行的请求：丢弃尚未返回的结果并中止网络请求
+    void cancel();
 
     // 应用代理设置：mode = none | socks5 | http（system 由主进程全局处理）
     void setProxy(const QString& mode, const QString& host, int port);

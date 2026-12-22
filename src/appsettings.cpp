@@ -23,6 +23,8 @@ hotkeyTextTrans=Ctrl+Alt+T
 hotkeyOcrClipboard=Ctrl+Alt+O
 ; 截图保存目录（留空 = 图片/SnapTrans）
 saveDir=
+; OCR 模型等级：tiny（最快、体积最小）| small（均衡，默认）| medium（精度优先，较慢）
+ocrModel=small
 ; 翻译引擎：local（本地混元 Hy-MT3 大模型，离线，默认）| google_free（免密钥，需可达 google）| deepl | baidu | mymemory
 translator=local
 ; 目标语言：zh en ja ko fr de ru es
@@ -42,6 +44,8 @@ localThreads=0
 [General\System]
 ; 界面语言：system（跟随系统）| zh | en
 language=system
+; 显示桌面精灵（屏幕右下角悬浮小助手，点击小窗直接 OCR / 翻译）
+desktopSprite=true
 ; 开机自启动：off | user（当前用户注册表）| admin（计划任务以管理员运行，登录时免UAC）
 autoStart=off
 ; 退出时自动备份配置到 backups/（保留最近 10 份）
@@ -91,6 +95,10 @@ void AppSettings::load()
     hotkeyTextTrans     = s.value(QStringLiteral("hotkeyTextTrans"), hotkeyTextTrans).toString();
     hotkeyOcrClipboard  = s.value(QStringLiteral("hotkeyOcrClipboard"), hotkeyOcrClipboard).toString();
     saveDir             = s.value(QStringLiteral("saveDir")).toString();
+    ocrModel            = s.value(QStringLiteral("ocrModel"), ocrModel).toString().trimmed().toLower();
+    if (ocrModel != QLatin1String("tiny") && ocrModel != QLatin1String("small")
+        && ocrModel != QLatin1String("medium"))
+        ocrModel = QStringLiteral("small");
     translator          = s.value(QStringLiteral("translator"), translator).toString();
     targetLang          = s.value(QStringLiteral("targetLang"), targetLang).toString();
     fallbackLang        = s.value(QStringLiteral("fallbackLang"), fallbackLang).toString();
@@ -102,6 +110,7 @@ void AppSettings::load()
 
     s.beginGroup(QStringLiteral("System"));
     language            = s.value(QStringLiteral("language"), language).toString();
+    desktopSprite       = s.value(QStringLiteral("desktopSprite"), desktopSprite).toBool();
     autoStart           = s.value(QStringLiteral("autoStart"), autoStart).toString();
     autoBackupConfig    = s.value(QStringLiteral("autoBackupConfig"), autoBackupConfig).toBool();
     s.endGroup();
@@ -121,6 +130,7 @@ void AppSettings::sync() const
     s.setValue(QStringLiteral("hotkeyTextTrans"), hotkeyTextTrans);
     s.setValue(QStringLiteral("hotkeyOcrClipboard"), hotkeyOcrClipboard);
     s.setValue(QStringLiteral("saveDir"), saveDir);
+    s.setValue(QStringLiteral("ocrModel"), ocrModel);
     s.setValue(QStringLiteral("translator"), translator);
     s.setValue(QStringLiteral("targetLang"), targetLang);
     s.setValue(QStringLiteral("fallbackLang"), fallbackLang);
@@ -130,6 +140,7 @@ void AppSettings::sync() const
     s.setValue(QStringLiteral("localModelPath"), localModelPath);
     s.setValue(QStringLiteral("localThreads"), localThreads);
     s.setValue(QStringLiteral("System/language"), language);
+    s.setValue(QStringLiteral("System/desktopSprite"), desktopSprite);
     s.setValue(QStringLiteral("System/autoStart"), autoStart);
     s.setValue(QStringLiteral("System/autoBackupConfig"), autoBackupConfig);
     s.setValue(QStringLiteral("Network/proxyMode"), proxyMode);

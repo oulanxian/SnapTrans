@@ -79,7 +79,8 @@ OcrResultPanel::OcrResultPanel(const QImage& image, const QPoint& atGlobal, QWid
     titles->setSpacing(2);
     titles->addWidget(UiStyle::title(QStringLiteral("OCR 识别结果"), this));
     titles->addWidget(UiStyle::subtitle(
-        QStringLiteral("PP-OCRv6 · 识别出的文字可直接编辑后复制或导出"), this));
+        QStringLiteral("%1 · 识别出的文字可直接编辑后复制或导出").arg(OcrEngine::modelDisplayName()),
+        this));
     head->addLayout(titles);
     head->addStretch(1);
     head->addWidget(UiStyle::badge(QStringLiteral("OCR · 本地离线"), this), 0, Qt::AlignVCenter);

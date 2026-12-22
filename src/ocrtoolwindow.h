@@ -18,6 +18,7 @@ public:
     void recognizeClipboard();               // 从剪贴板取图并识别
     bool loadImageFile(const QString& path); // 打开图片文件
     bool loadImage(const QImage& image, const QString& sourceLabel);
+    void refreshModelInfo();                 // 刷新标题区显示的 OCR 模型等级
 
 protected:
     void dragEnterEvent(QDragEnterEvent* e) override;
@@ -38,6 +39,8 @@ private:
 
     QImage m_image;
     QString m_sourceLabel;
+    QLabel* m_subtitle = nullptr;
+    QLabel* m_badge = nullptr;
     QLabel* m_preview = nullptr;
     QLabel* m_sourceInfo = nullptr;
     QLabel* m_countLabel = nullptr;

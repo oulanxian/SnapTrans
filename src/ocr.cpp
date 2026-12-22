@@ -7,6 +7,7 @@
 
 #include <cmath>
 #include <mutex>
+#include <string>
 #include <vector>
 
 #include <QCoreApplication>
@@ -17,8 +18,9 @@
 // ---------------------------------------------------------------------------
 // 本地 PP-OCRv6（lw.PPOCR.C C 运行时）
 //
-// - 模型随程序部署在 <exe>/models/ppocrv6（det.lwm / cls.lwm / rec.lwm / ppocr_keys.txt）
-// - 首次识别时加载一次模型并常驻（约 0.2s），之后复用同一个 OCR 句柄
+// - 模型随程序部署在 <exe>/models/ppocrv6-<tier>（Tiny / Small / Medium）
+// - 首次识别时加载一次所选等级的模型并常驻，之后复用同一个 OCR 句柄
+// - 切换等级（setModelVariant）会释放旧模型，下次识别加载新模型
 // - 句柄不可并发调用，这里用互斥锁串行化（识别在 QtConcurrent 工作线程中执行）
 // - 长文本行（整行代码/日志）交给 1920 宽度的 REC，避免被压缩到 960 后糊掉小字
 // ---------------------------------------------------------------------------
@@ -38,7 +40,39 @@ struct OcrHolder
 };
 
 std::mutex g_mutex;
+std::string g_variant = "small";   // tiny | small | medium（受 g_mutex 保护）
 OcrHolder g_holder;
+
+QString normalizeVariant(const QString& variant)
+{
+    const QString v = variant.trimmed().toLower();
+    if (v == QLatin1String("tiny") || v == QLatin1String("small")
+        || v == QLatin1String("medium"))
+        return v;
+    return QStringLiteral("small");
+}
+
+QString displayNameFor(const QString& variant)
+{
+    if (variant == QLatin1String("tiny"))
+        return QStringLiteral("PP-OCRv6 Tiny");
+    if (variant == QLatin1String("medium"))
+        return QStringLiteral("PP-OCRv6 Medium");
+    return QStringLiteral("PP-OCRv6 Small");
+}
+
+void releaseLocked()
+{
+    if (g_holder.ocr) {
+        lw_ocr_free(g_holder.ocr);
+        g_holder.ocr = nullptr;
+    }
+    g_holder.maxLines = 0;
+    g_holder.maxText = 0;
+    g_holder.modelDir.clear();
+    g_holder.lines.clear();
+    g_holder.text.clear();
+}
 
 bool isCompleteModelDir(const QString& dir)
 {
@@ -48,22 +82,35 @@ bool isCompleteModelDir(const QString& dir)
         && QFileInfo::exists(dir + QStringLiteral("/ppocr_keys.txt"));
 }
 
-QString findModelDir()
+QString findModelDirLocked()
 {
+    const QString variant = QString::fromStdString(g_variant);
+    QStringList names;
+    names << QStringLiteral("ppocrv6-") + variant;
+    if (variant == QLatin1String("small"))
+        names << QStringLiteral("ppocrv6");   // 兼容旧目录布局
+
     QStringList dirs;
     const QByteArray env = qgetenv("SNAPTRANS_OCR_MODELS");
     if (!env.isEmpty())
         dirs << QString::fromLocal8Bit(env);
 
+    QStringList roots;
+    roots << QCoreApplication::applicationDirPath() + QStringLiteral("/models");
+    if (QCoreApplication::instance()) {
+        const QString cwd = QDir::currentPath();
+        roots << QDir::cleanPath(cwd + QStringLiteral("/models"))
+              << QDir::cleanPath(cwd + QStringLiteral("/../models"));
+    }
     const QString appDir = QCoreApplication::applicationDirPath();
-    dirs << appDir + QStringLiteral("/models/ppocrv6")
-         << appDir + QStringLiteral("/../models/ppocrv6")
-         << appDir + QStringLiteral("/../../models/ppocrv6");
-    if (!QCoreApplication::instance())
-        return {};
-    const QString cwd = QDir::currentPath();
-    dirs << cwd + QStringLiteral("/models/ppocrv6")
-         << cwd + QStringLiteral("/../models/ppocrv6");
+    roots << QDir::cleanPath(appDir + QStringLiteral("/../models"))
+          << QDir::cleanPath(appDir + QStringLiteral("/../../models"));
+    roots.removeDuplicates();
+
+    for (const QString& root : roots) {
+        for (const QString& name : names)
+            dirs << root + QLatin1Char('/') + name;
+    }
 
     for (const QString& d : dirs) {
         const QString clean = QDir::cleanPath(d);
@@ -78,10 +125,16 @@ bool ensureLoadedLocked(QString& error)
     if (g_holder.ocr)
         return true;
 
-    const QString dir = findModelDir();
+    const QString variant = QString::fromStdString(g_variant);
+    const QString displayName = displayNameFor(variant);
+    const QString dir = findModelDirLocked();
     if (dir.isEmpty()) {
-        error = QStringLiteral("未找到 PP-OCRv6 模型：请确认程序目录下存在 models/ppocrv6"
-                               "（det.lwm、cls.lwm、rec.lwm、ppocr_keys.txt）");
+        QString expected = QStringLiteral("models/ppocrv6-%1").arg(variant);
+        if (variant == QLatin1String("small"))
+            expected += QStringLiteral("（或旧目录 models/ppocrv6）");
+        error = QStringLiteral("未找到 %1 模型：请确认程序目录下存在 %2"
+                               "（det.lwm、cls.lwm、rec.lwm、ppocr_keys.txt）")
+                    .arg(displayName, expected);
         return false;
     }
 
@@ -101,8 +154,9 @@ bool ensureLoadedLocked(QString& error)
     const lw_status st = lw_ocr_create(det.constData(), cls.constData(), rec.constData(),
                                        dict.constData(), &opt, &handle, &err);
     if (st != LW_STATUS_OK || !handle) {
-        error = QStringLiteral("加载 PP-OCRv6 模型失败（%1）：%2")
-                    .arg(QString::fromUtf8(lw_status_string(st)),
+        error = QStringLiteral("加载 %1 模型失败（%2）：%3")
+                    .arg(displayName,
+                         QString::fromUtf8(lw_status_string(st)),
                          QString::fromUtf8(err.message));
         if (handle)
             lw_ocr_free(handle);
@@ -113,7 +167,7 @@ bool ensureLoadedLocked(QString& error)
     lw_ocr_info_init(&info);
     if (lw_ocr_get_info(handle, &info) != LW_STATUS_OK) {
         lw_ocr_free(handle);
-        error = QStringLiteral("读取 PP-OCRv6 模型信息失败");
+        error = QStringLiteral("读取 %1 模型信息失败").arg(displayName);
         return false;
     }
 
@@ -166,7 +220,7 @@ QString OcrResult::joined() const
 
 QStringList OcrEngine::availableLanguages()
 {
-    return {QStringLiteral("PP-OCRv6")};
+    return {modelDisplayName()};
 }
 
 bool OcrEngine::hasEnglishRecognizer()
@@ -179,9 +233,31 @@ QString OcrEngine::accuracyTip()
     return {};
 }
 
+void OcrEngine::setModelVariant(const QString& variant)
+{
+    const QString v = normalizeVariant(variant);
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (v == QString::fromStdString(g_variant))
+        return;
+    g_variant = v.toStdString();
+    releaseLocked();   // 释放旧等级的模型，下次识别时重新加载
+}
+
+QString OcrEngine::modelVariant()
+{
+    std::lock_guard<std::mutex> lock(g_mutex);
+    return QString::fromStdString(g_variant);
+}
+
+QString OcrEngine::modelDisplayName()
+{
+    return displayNameFor(modelVariant());
+}
+
 QString OcrEngine::modelDir()
 {
-    return findModelDir();
+    std::lock_guard<std::mutex> lock(g_mutex);
+    return findModelDirLocked();
 }
 
 OcrResult OcrEngine::recognize(const QImage& image)

@@ -276,6 +276,20 @@ void Translator::translate(const QString& textIn, const QString& sourceLang,
     }
 }
 
+void Translator::cancel()
+{
+    ++m_seq; // 让所有未返回的请求结果失效
+    for (QNetworkAccessManager* nam : {m_nam, m_localNam}) {
+        if (!nam)
+            continue;
+        const QList<QNetworkReply*> replies = nam->findChildren<QNetworkReply*>();
+        for (QNetworkReply* r : replies) {
+            if (r && r->isRunning())
+                r->abort();
+        }
+    }
+}
+
 void Translator::startLocal(const QString& text, const QString& sl, const QString& tl, quint64 seq)
 {
     const QString cacheKey = m_provider + QChar(0x1f) + sl + QChar(0x1f) + tl

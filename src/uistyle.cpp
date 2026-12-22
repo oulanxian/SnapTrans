@@ -24,6 +24,7 @@ const char kStyleSheet[] = R"QSS(
 QWidget[appWindow="true"] { background: #F4F6FA; }
 
 QLabel[role="title"] { font-size: 19px; font-weight: 700; color: #17202E; background: transparent; }
+QLabel[role="panelTitle"] { font-size: 16px; font-weight: 700; color: #17202E; background: transparent; }
 QLabel[role="subtitle"] { font-size: 12px; color: #7A8496; background: transparent; }
 QLabel[role="section"] { font-size: 13px; font-weight: 600; color: #3A4352; background: transparent; }
 QLabel[role="hint"] { font-size: 12px; color: #7A8496; background: transparent; }
@@ -81,6 +82,25 @@ QComboBox QAbstractItemView {
 }
 QComboBox QAbstractItemView::item { padding: 5px 8px; min-height: 22px; }
 QCheckBox { spacing: 7px; color: #2B3342; background: transparent; }
+
+/* ---------- 桌面精灵小窗 ---------- */
+QFrame#spritePanel { background: #F4F6FA; border: 1px solid #D6E0EE; border-radius: 16px; }
+QFrame#spritePanel QLabel[role="section"] { font-size: 12px; font-weight: 600; }
+QFrame#spritePanel QPlainTextEdit {
+    background: #FFFFFF; border: 1px solid #E1E7F0; border-radius: 8px; padding: 7px;
+}
+QFrame#spritePanel QPlainTextEdit:focus { border: 1px solid #2D88FF; }
+QFrame#spritePanel QPushButton { padding: 4px 11px; }
+QFrame#spritePanel QPushButton[variant="primary"] { padding: 4px 13px; }
+QFrame#spritePanel QPushButton[variant="ghost"] { padding: 4px 9px; }
+QFrame#spritePanel QPushButton[segment="true"] {
+    background: #E7EDF6; border: 1px solid transparent; color: #5B6474;
+    padding: 5px 10px; font-weight: 600;
+}
+QFrame#spritePanel QPushButton[segment="true"]:hover { background: #DCE6F3; color: #1F2430; }
+QFrame#spritePanel QPushButton[segment="true"]:checked {
+    background: #FFFFFF; border: 1px solid #9CC2FF; color: #1B5FD1;
+}
 
 /* ---------- 卡片与文本区 ---------- */
 QFrame#card { background: #FFFFFF; border: 1px solid #E1E7F0; border-radius: 10px; }

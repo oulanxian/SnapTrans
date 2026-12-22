@@ -20,8 +20,10 @@ int main(int argc, char* argv[])
     // 可选参数：auto = 测试自动检测源语言；dark = 深底白字测试 OCR 自动反色
     const QString mode = argc > 1 ? QString::fromLocal8Bit(argv[1]) : QString();
 
-    // selftest file <图片路径>：用生产 OCR 流程识别任意图片并打印耗时/结果
+    // selftest file <图片路径> [tiny|small|medium]：用生产 OCR 流程识别任意图片并打印耗时/结果
     if (mode == QLatin1String("file") && argc > 2) {
+        if (argc > 3)
+            OcrEngine::setModelVariant(QString::fromLocal8Bit(argv[3]));
         QImage fimg(QString::fromLocal8Bit(argv[2]));
         if (fimg.isNull()) {
             std::printf("cannot load image\n");
@@ -30,7 +32,9 @@ int main(int argc, char* argv[])
         QElapsedTimer timer;
         timer.start();
         const OcrResult fr = OcrEngine::recognize(fimg);
-        std::printf("OCR ok=%d lang=%s ms=%lld tip=%s\n", fr.ok,
+        std::printf("OCR model=%s dir=%s ok=%d lang=%s ms=%lld tip=%s\n",
+                    OcrEngine::modelVariant().toStdString().c_str(),
+                    OcrEngine::modelDir().toStdString().c_str(), fr.ok,
                     fr.lang.toStdString().c_str(), (long long)timer.elapsed(),
                     OcrEngine::accuracyTip().isEmpty() ? "(none)" : "limited");
         std::printf("%s\n", fr.joined().toStdString().c_str());

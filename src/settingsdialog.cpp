@@ -202,7 +202,7 @@ SettingsDialog::SettingsDialog(AppSettings* settings, QWidget* parent)
     head->setSpacing(2);
     head->addWidget(UiStyle::title(QStringLiteral("设置"), this));
     head->addWidget(UiStyle::subtitle(
-        QStringLiteral("修改后点击「保存」生效；快捷键、翻译引擎与网络设置会在保存后立即重载"), this));
+        QStringLiteral("修改后点击「保存」生效；快捷键、OCR 模型、翻译引擎与网络设置会在保存后立即重载"), this));
     root->addLayout(head);
 
     m_tabs = new QTabWidget(this);
@@ -211,6 +211,7 @@ SettingsDialog::SettingsDialog(AppSettings* settings, QWidget* parent)
 
     buildGeneralTab();
     buildHotkeyTab();
+    buildOcrTab();
     buildTranslateTab();
     buildNetworkTab();
     buildSaveTab();
@@ -262,8 +263,17 @@ void SettingsDialog::buildGeneralTab()
         form->addRow(QStringLiteral("开机自启动"), m_autoStart);
         body->addLayout(form);
 
+        m_desktopSprite = new QCheckBox(
+            QStringLiteral("显示桌面精灵（屏幕右下角悬浮小助手，点击小窗直接 OCR / 翻译）"), page);
+        m_desktopSprite->setChecked(m_settings->desktopSprite);
+        m_desktopSprite->setToolTip(QStringLiteral(
+            "桌面精灵常驻屏幕右下角，可拖动；左键单击打开小窗，右键可隐藏或退出。\n"
+            "关闭后，截图工具栏的 OCR / 截图翻译会改用独立结果窗口。"));
+        body->addWidget(m_desktopSprite);
+
         body->addWidget(UiStyle::hint(QStringLiteral(
             "• 应用自身界面目前为中文；系统文件对话框语言随“显示语言”切换。\n"
+            "• 桌面精灵小窗支持 OCR 剪贴板图片、截图 OCR / 截图翻译结果直接显示，以及文字翻译。\n"
             "• 管理员模式自启通过计划任务实现，登录时以最高权限运行、不再弹 UAC（创建时可能弹一次）。\n"
             "• 以管理员运行时才能截取管理员权限的程序窗口（如任务管理器）。"), page));
     }
@@ -345,6 +355,39 @@ void SettingsDialog::buildHotkeyTab()
         "与 Snipaste 共存时请避开其占用的 F1 / F3。"), page));
     lay->addStretch(1);
     m_tabs->addTab(page, QStringLiteral("快捷键"));
+}
+
+// ---------------------------------------------------------------- OCR
+void SettingsDialog::buildOcrTab()
+{
+    auto* page = new QWidget(this);
+    auto* lay = new QVBoxLayout(page);
+    lay->setContentsMargins(0, 10, 0, 0);
+    lay->setSpacing(12);
+
+    {
+        QVBoxLayout* body = addSection(lay, page, QStringLiteral("OCR 识别模型（PP-OCRv6）"));
+        auto* form = makeForm();
+
+        m_ocrModel = new QComboBox(page);
+        m_ocrModel->addItem(QStringLiteral("Tiny · 最快、体积最小（约 7 MB）"), QStringLiteral("tiny"));
+        m_ocrModel->addItem(QStringLiteral("Small · 均衡，默认推荐（约 32 MB）"), QStringLiteral("small"));
+        m_ocrModel->addItem(QStringLiteral("Medium · 精度优先、较慢（约 140 MB）"), QStringLiteral("medium"));
+        if (int i = m_ocrModel->findData(m_settings->ocrModel); i >= 0)
+            m_ocrModel->setCurrentIndex(i);
+        m_ocrModel->setToolTip(QStringLiteral("三档均为本地离线模型，中英文共用"));
+        form->addRow(QStringLiteral("模型等级"), m_ocrModel);
+        body->addLayout(form);
+    }
+
+    lay->addWidget(UiStyle::hint(QStringLiteral(
+        "• Tiny：速度最快、内存占用最低，适合配置较低的电脑或简单清晰的截图。\n"
+        "• Small：默认档位，速度与准确率比较均衡，适合日常截图文字提取。\n"
+        "• Medium：参数量最大，复杂排版、小字和低清晰度图片更准，但识别更慢、占用内存更高。\n"
+        "• 三档模型均随程序放在 models\\ppocrv6-tiny / ppocrv6-small / ppocrv6-medium，离线可用。\n"
+        "• 修改后点击「保存」立即生效：下一次 OCR 自动重新加载所选模型，无需重启程序。"), page));
+    lay->addStretch(1);
+    m_tabs->addTab(page, QStringLiteral("OCR"));
 }
 
 // ---------------------------------------------------------------- 翻译
@@ -538,6 +581,7 @@ void SettingsDialog::buildSaveTab()
 void SettingsDialog::save()
 {
     m_settings->language = m_language->currentData().toString();
+    m_settings->desktopSprite = m_desktopSprite->isChecked();
     m_settings->autoStart = m_autoStart->currentData().toString();
     m_settings->autoBackupConfig = m_autoBackup->isChecked();
 
@@ -546,6 +590,7 @@ void SettingsDialog::save()
     m_settings->hotkeyTextTrans = static_cast<KeyCaptureButton*>(m_textKeyBtn)->value();
     m_settings->hotkeyOcrClipboard = static_cast<KeyCaptureButton*>(m_ocrKeyBtn)->value();
 
+    m_settings->ocrModel = m_ocrModel->currentData().toString();
     m_settings->translator = m_engine->currentData().toString();
     m_settings->deeplKey = m_deeplKey->text().trimmed();
     m_settings->baiduAppId = m_baiduAppId->text().trimmed();

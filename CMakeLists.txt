@@ -7,9 +7,18 @@ set(CMAKE_AUTOMOC ON)
 
 find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets Network Concurrent)
 
-# lw.PPOCR.C：纯 C 的 PP-OCRv6 推理运行时（共享库）+ 随程序分发的模型
+# lw.PPOCR.C：纯 C 的 PP-OCRv6 推理运行时（共享库）+ 随程序分发的 Tiny/Small/Medium 模型
 set(LWPPOCR_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/lwppocr)
-set(SNAPTRANS_OCR_MODELS ${CMAKE_CURRENT_SOURCE_DIR}/models/ppocrv6)
+set(SNAPTRANS_OCR_MODELS_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/models)
+
+function(snaptrans_deploy_ocr_models target)
+    foreach(variant tiny small medium)
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
+                    "${SNAPTRANS_OCR_MODELS_ROOT}/ppocrv6-${variant}"
+                    "$<TARGET_FILE_DIR:${target}>/models/ppocrv6-${variant}")
+    endforeach()
+endfunction()
 
 set(SNAPTRANS_SOURCES
     src/main.cpp
@@ -27,6 +36,7 @@ set(SNAPTRANS_SOURCES
     src/texttranslatedialog.cpp
     src/ocrtoolwindow.cpp
     src/uistyle.cpp
+    src/desktopsprite.cpp
 )
 set(SNAPTRANS_HEADERS
     src/appcontroller.h
@@ -43,6 +53,7 @@ set(SNAPTRANS_HEADERS
     src/texttranslatedialog.h
     src/ocrtoolwindow.h
     src/uistyle.h
+    src/desktopsprite.h
 )
 
 add_executable(SnapTrans WIN32 ${SNAPTRANS_SOURCES} ${SNAPTRANS_HEADERS})
@@ -64,9 +75,8 @@ target_compile_options(SnapTrans PRIVATE /permissive- /utf-8 /Zc:__cplusplus)
 add_custom_command(TARGET SnapTrans POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${LWPPOCR_DIR}/bin/lw_ppocr_c.dll" "$<TARGET_FILE_DIR:SnapTrans>/lw_ppocr_c.dll"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${SNAPTRANS_OCR_MODELS}" "$<TARGET_FILE_DIR:SnapTrans>/models/ppocrv6"
-    COMMENT "Deploy lw.PPOCR.C runtime and PP-OCRv6 models")
+    COMMENT "Deploy lw.PPOCR.C runtime")
+snaptrans_deploy_ocr_models(SnapTrans)
 
 # 控制台自测程序：验证 OCR + 翻译链路
 add_executable(selftest selftest/selftest.cpp
@@ -81,9 +91,8 @@ target_compile_options(selftest PRIVATE /permissive- /utf-8 /Zc:__cplusplus)
 add_custom_command(TARGET selftest POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${LWPPOCR_DIR}/bin/lw_ppocr_c.dll" "$<TARGET_FILE_DIR:selftest>/lw_ppocr_c.dll"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${SNAPTRANS_OCR_MODELS}" "$<TARGET_FILE_DIR:selftest>/models/ppocrv6"
-    COMMENT "Deploy lw.PPOCR.C runtime and PP-OCRv6 models for selftest")
+    COMMENT "Deploy lw.PPOCR.C runtime for selftest")
+snaptrans_deploy_ocr_models(selftest)
 
 # OCR 实验台（仅开发用，旧的 Windows.Media.Ocr 对比工具，不部署）
 add_executable(ocrlab selftest/ocrlab.cpp)
