@@ -1,6 +1,7 @@
 #include "ocrtoolwindow.h"
 
 #include "ocr.h"
+#include "vocabui.h"
 #include "uistyle.h"
 
 #include <QClipboard>
@@ -512,4 +513,9 @@ void OcrToolWindow::resizeEvent(QResizeEvent* e)
 {
     QWidget::resizeEvent(e);
     refreshPreview();
+}
+
+void OcrToolWindow::setVocabStore(VocabStore* store, const AppSettings* settings)
+{
+    installDictionaryLookup(m_text, settings, store);
 }

@@ -1,12 +1,15 @@
 #include "desktopsprite.h"
 
 #include "appsettings.h"
+#include "glossary.h"
 #include "ocr.h"
+#include "vocabui.h"
 #include "translator.h"
 #include "uistyle.h"
 
 #include <QClipboard>
 #include <QComboBox>
+#include <QConicalGradient>
 #include <QContextMenuEvent>
 #include <QCoreApplication>
 #include <QDateTime>
@@ -24,7 +27,6 @@
 #include <QLabel>
 #include <QLinearGradient>
 #include <QListWidget>
-#include <QMenu>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
@@ -44,6 +46,7 @@
 #include <QtConcurrent>
 
 #include <cmath>
+#include <functional>
 
 namespace {
 
@@ -52,7 +55,6 @@ constexpr int kFaceHeight = 128;
 constexpr int kPanelWidth = 340;
 constexpr int kPanelHeight = 460;
 constexpr int kMaxTranslateChars = 5000;
-constexpr int kHistoryMax = 8;
 
 QString lineCharStats(const QString& t)
 {
@@ -152,7 +154,7 @@ QPixmap makeAvatar(const QPixmap& sprite, int size)
 
 // ---------------------------------------------------------------- 线性图标
 // 统一线宽、圆角端点的蓝青线性图标（QPainter 绘制，2 倍图保证高 DPI 清晰）
-enum class IconKind { Scan, Camera, Clipboard, Copy, Download, Trash, Globe, Gear, ChevronDown };
+enum class IconKind { Scan, Camera, Clipboard, Copy, Download, Trash, Globe, Gear, ChevronDown, History };
 
 QIcon lineIcon(IconKind kind, const QColor& color = QColor(0x2E, 0x7F, 0xA8))
 {
@@ -229,6 +231,13 @@ QIcon lineIcon(IconKind kind, const QColor& color = QColor(0x2E, 0x7F, 0xA8))
         p.drawLine(QPointF(10, 15), QPointF(20, 25));
         p.drawLine(QPointF(20, 25), QPointF(30, 15));
         break;
+    case IconKind::History:
+        p.drawArc(QRectF(7, 7, 26, 26), 60 * 16, 300 * 16);
+        p.drawLine(QPointF(7, 8), QPointF(7, 15));
+        p.drawLine(QPointF(7, 15), QPointF(14, 15));
+        p.drawLine(QPointF(20, 13), QPointF(20, 20));
+        p.drawLine(QPointF(20, 20), QPointF(26, 24));
+        break;
     }
     pm.setDevicePixelRatio(2.0);
     return QIcon(pm);
@@ -239,6 +248,212 @@ void withIcon(QPushButton* btn, IconKind kind, bool onPrimary = false)
     btn->setIcon(lineIcon(kind, onPrimary ? QColor(Qt::white) : QColor(0x2E, 0x7F, 0xA8)));
     btn->setIconSize(QSize(16, 16));
 }
+
+// ---------------------------------------------------------------- 快捷动作轮盘
+// 右键 / 长按打开的蓝青圆环轮盘：截图 / OCR / 翻译 / 历史 / 设置环绕中心，
+// 底部保留「隐藏 / 退出」小字入口（原右键菜单功能不丢失）。
+// 无 Q_OBJECT：选中经 onAction 回调（action 取值见 DesktopSprite::actionRequested，
+// 另有内部值 "hide" / "quit" 由精灵转发现有信号）。Qt::Popup 点击外部自动关闭。
+class ActionWheel : public QWidget
+{
+public:
+    explicit ActionWheel(QWidget* parent = nullptr)
+        : QWidget(parent, Qt::Popup | Qt::FramelessWindowHint)
+    {
+        setAttribute(Qt::WA_TranslucentBackground);
+        setAttribute(Qt::WA_NoSystemBackground);
+        setMouseTracking(true);
+        setFixedSize(288, 288);
+        setCursor(Qt::PointingHandCursor);
+    }
+
+    std::function<void(const QString&)> onAction;
+
+    void popupAt(const QPoint& centerGlobal, const QRect& avail)
+    {
+        QPoint pos = centerGlobal - QPoint(width() / 2, height() / 2);
+        pos.setX(qBound(avail.left() + 4, pos.x(),
+                        qMax(avail.left() + 4, avail.right() - width() - 3)));
+        pos.setY(qBound(avail.top() + 4, pos.y(),
+                        qMax(avail.top() + 4, avail.bottom() - height() - 3)));
+        move(pos);
+        m_hover = -1;
+        show();
+        raise();
+        activateWindow();
+        setFocus(Qt::OtherFocusReason);
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+        const QPointF center(width() / 2.0, height() / 2.0 - 6);
+
+        // 底盘 + 蓝青圆环
+        p.setPen(QPen(QColor(0xC4, 0xE0, 0xEE), 1.2));
+        p.setBrush(QColor(255, 255, 255, 242));
+        p.drawEllipse(center, 138, 138);
+        QConicalGradient ring(center, 90);
+        ring.setColorAt(0.0, QColor(0x2E, 0x9F, 0xC9));
+        ring.setColorAt(0.5, QColor(0x3E, 0xC6, 0xD8));
+        ring.setColorAt(1.0, QColor(0x2E, 0x7F, 0xA8));
+        p.setPen(QPen(QBrush(ring), 5.0));
+        p.setBrush(Qt::NoBrush);
+        p.drawEllipse(center, 131, 131);
+        p.setPen(QPen(QColor(0xDC, 0xEC, 0xF4), 1.0));
+        p.drawEllipse(center, 58, 58);
+
+        // 五个动作项
+        for (int i = 0; i < kItems.size(); ++i) {
+            const QPointF c = itemCenter(i);
+            const bool hovered = (m_hover == i);
+            if (hovered) {
+                QLinearGradient g(c.x() - 34, c.y() - 34, c.x() + 34, c.y() + 34);
+                g.setColorAt(0.0, QColor(0x2E, 0x9F, 0xC9));
+                g.setColorAt(1.0, QColor(0x3E, 0xC6, 0xD8));
+                p.setPen(Qt::NoPen);
+                p.setBrush(g);
+            } else {
+                p.setPen(QPen(QColor(0xB9, 0xD9, 0xEA), 1.4));
+                p.setBrush(QColor(0xF2, 0xF9, 0xFC));
+            }
+            p.drawEllipse(c, 34, 34);
+            const QColor fg = hovered ? QColor(Qt::white) : QColor(0x2E, 0x7F, 0xA8);
+            const QPixmap icon = lineIcon(kItems.at(i).icon, fg).pixmap(40, 40);
+            p.drawPixmap(QRectF(c.x() - 11, c.y() - 22, 22, 22), icon, icon.rect());
+            QFont f = font();
+            f.setPointSize(11);
+            f.setBold(hovered);
+            p.setFont(f);
+            p.setPen(hovered ? QColor(Qt::white) : QColor(0x1D, 0x4E, 0x63));
+            p.drawText(QRectF(c.x() - 32, c.y() + 3, 64, 20),
+                       Qt::AlignCenter, kItems.at(i).label);
+        }
+
+        // 中心：精灵标识，点击关闭
+        QLinearGradient cg(center.x() - 40, center.y() - 40, center.x() + 40, center.y() + 40);
+        cg.setColorAt(0.0, QColor(0xE3, 0xF1, 0xF8));
+        cg.setColorAt(1.0, QColor(0xC9, 0xE6, 0xF2));
+        p.setPen(QPen(QColor(0x9C, 0xC8, 0xDC), 1.4));
+        p.setBrush(cg);
+        p.drawEllipse(center, 40, 40);
+        QFont f = font();
+        f.setPointSize(12);
+        f.setBold(true);
+        p.setFont(f);
+        p.setPen(QColor(0x1E, 0x6E, 0x8C));
+        p.drawText(QRectF(center.x() - 40, center.y() - 16, 80, 20),
+                   Qt::AlignCenter, QStringLiteral("精灵"));
+        f.setPointSize(9);
+        f.setBold(false);
+        p.setFont(f);
+        p.setPen(QColor(0x6B, 0x85, 0x91));
+        p.drawText(QRectF(center.x() - 40, center.y() + 4, 80, 16),
+                   Qt::AlignCenter, QStringLiteral("点击关闭"));
+
+        // 底部小字：隐藏 / 退出（白色药丸底衬，压在任意壁纸上可读）
+        p.setPen(QPen(QColor(0xC4, 0xE0, 0xEE), 1.0));
+        p.setBrush(QColor(255, 255, 255, 232));
+        p.drawRoundedRect(QRectF(width() / 2.0 - 96, height() - 28, 192, 24), 12, 12);
+        f.setPointSize(10);
+        p.setFont(f);
+        p.setPen(m_hover == -2 ? QColor(0x0E, 0x6E, 0x8C) : QColor(0x6B, 0x85, 0x91));
+        p.drawText(hideRect(), Qt::AlignCenter, QStringLiteral("隐藏精灵"));
+        p.setPen(m_hover == -3 ? QColor(0xC0, 0x39, 0x2B) : QColor(0x6B, 0x85, 0x91));
+        p.drawText(quitRect(), Qt::AlignCenter, QStringLiteral("退出"));
+    }
+
+    void mouseMoveEvent(QMouseEvent* e) override
+    {
+        const int h = hitTest(e->position());
+        if (h != m_hover) {
+            m_hover = h;
+            update();
+        }
+        QWidget::mouseMoveEvent(e);
+    }
+
+    void mousePressEvent(QMouseEvent* e) override
+    {
+        if (e->button() != Qt::LeftButton) {
+            QWidget::mousePressEvent(e);
+            return;
+        }
+        const int h = hitTest(e->position());
+        hide();
+        if (!onAction)
+            return;
+        if (h >= 0)
+            onAction(kItems.at(h).action);
+        else if (h == -2)
+            onAction(QStringLiteral("hide"));
+        else if (h == -3)
+            onAction(QStringLiteral("quit"));
+        // 中心 / 空白：仅关闭
+    }
+
+    void keyPressEvent(QKeyEvent* e) override
+    {
+        if (e->key() == Qt::Key_Escape) {
+            hide();
+            return;
+        }
+        QWidget::keyPressEvent(e);
+    }
+
+    void leaveEvent(QEvent* e) override
+    {
+        m_hover = -1;
+        update();
+        QWidget::leaveEvent(e);
+    }
+
+private:
+    struct Item {
+        const char* action;
+        const char* label;
+        IconKind icon;
+    };
+    static inline const QList<Item> kItems = {
+        {"capture", "截图", IconKind::Camera},
+        {"ocr", "OCR", IconKind::Scan},
+        {"translate", "翻译", IconKind::Globe},
+        {"history", "历史", IconKind::History},
+        {"settings", "设置", IconKind::Gear},
+    };
+
+    QPointF itemCenter(int i) const
+    {
+        const QPointF center(width() / 2.0, height() / 2.0 - 6);
+        const qreal angle = -3.141592653589793 / 2.0
+            + i * 2.0 * 3.141592653589793 / kItems.size();
+        return center + QPointF(std::cos(angle) * 95, std::sin(angle) * 95);
+    }
+
+    QRectF hideRect() const { return QRectF(width() / 2.0 - 92, height() - 26, 84, 20); }
+    QRectF quitRect() const { return QRectF(width() / 2.0 + 8, height() - 26, 84, 20); }
+
+    // 返回动作下标 0~4；-2 隐藏；-3 退出；-1 无
+    int hitTest(const QPointF& pos) const
+    {
+        for (int i = 0; i < kItems.size(); ++i) {
+            const QPointF d = pos - itemCenter(i);
+            if (d.x() * d.x() + d.y() * d.y() <= 36 * 36)
+                return i;
+        }
+        if (hideRect().contains(pos))
+            return -2;
+        if (quitRect().contains(pos))
+            return -3;
+        return -1;
+    }
+
+    int m_hover = -1;
+};
 
 } // namespace
 
@@ -251,7 +466,7 @@ DesktopSprite::DesktopSprite(const AppSettings* settings, QWidget* parent)
     setAttribute(Qt::WA_ShowWithoutActivating);
     setWindowTitle(QStringLiteral("SnapTrans 桌面精灵"));
     setAccessibleName(QStringLiteral("SnapTrans 桌面精灵"));
-    setToolTip(QStringLiteral("SnapTrans 精灵\n左键单击打开 / 收起小窗，拖动可移动位置，右键更多操作"));
+    setToolTip(QStringLiteral("SnapTrans 精灵\n左键单击打开 / 收起小窗，拖动可移动位置（拖到边缘自动贴边隐藏）\n右键或长按打开快捷动作轮盘"));
     setCursor(Qt::PointingHandCursor);
     setFixedSize(kFaceWidth, kFaceHeight);
 
@@ -291,10 +506,52 @@ DesktopSprite::DesktopSprite(const AppSettings* settings, QWidget* parent)
         update();
     });
 
+    // 左键长按打开轮盘（移动/松手即取消，见鼠标事件）
+    m_longPressTimer = new QTimer(this);
+    m_longPressTimer->setSingleShot(true);
+    m_longPressTimer->setInterval(550);
+    connect(m_longPressTimer, &QTimer::timeout, this, [this] {
+        if (m_pressed && !m_dragging) {
+            m_suppressClick = true; // 松手不再切换小窗
+            m_pressed = false;      // 轮盘 Popup 接管鼠标，松手事件可能不到精灵
+            openActionWheel();
+        }
+    });
+    // 贴边探出/缩回滑动：指数逼近，约 200ms 到位
+    m_slideTimer = new QTimer(this);
+    m_slideTimer->setInterval(16);
+    connect(m_slideTimer, &QTimer::timeout, this, [this] {
+        const QPoint cur = frameGeometry().topLeft();
+        const QPoint delta = m_slideTarget - cur;
+        if (delta.manhattanLength() <= 2) {
+            move(m_slideTarget);
+            m_slideTimer->stop();
+        } else {
+            move(cur + QPoint(qRound(delta.x() * 0.35), qRound(delta.y() * 0.35)));
+        }
+        if (m_panel && m_panel->isVisible())
+            positionPanel();
+    });
+    // 离开精灵后延迟缩回半隐藏（小窗/轮盘打开或悬停时不缩）
+    m_dockHideTimer = new QTimer(this);
+    m_dockHideTimer->setSingleShot(true);
+    m_dockHideTimer->setInterval(650);
+    connect(m_dockHideTimer, &QTimer::timeout, this, [this] {
+        if (m_dockEdge != DockEdge::None && !m_hover && !m_panelOpen && !m_dragging
+            && !(m_wheel && m_wheel->isVisible())) {
+            m_dockHidden = true;
+            slideTo(dockedPosition(true));
+        }
+    });
+
     placeDefault();
 }
 
-DesktopSprite::~DesktopSprite() = default;
+DesktopSprite::~DesktopSprite()
+{
+    delete m_wheel; // 轮盘是无父顶层窗，手动释放
+    m_wheel = nullptr;
+}
 
 // ================================================================ 小窗构建
 
@@ -698,12 +955,139 @@ void DesktopSprite::ensureOnScreen()
         return;
     const QRect avail = sc->availableGeometry();
     const QPoint cur = frameGeometry().topLeft();
-    const int x = qBound(avail.left(), cur.x(),
-                         qMax(avail.left(), avail.right() - width() + 1));
-    const int y = qBound(avail.top(), cur.y(),
-                         qMax(avail.top(), avail.bottom() - height() + 1));
+    // 已贴边半隐藏时不钳制吸附轴（否则会被拉回屏幕内），只钳制沿边方向
+    const bool dockH = m_dockEdge == DockEdge::Left || m_dockEdge == DockEdge::Right;
+    const bool dockV = m_dockEdge == DockEdge::Top || m_dockEdge == DockEdge::Bottom;
+    const int x = (dockH && m_dockHidden)
+                      ? cur.x()
+                      : qBound(avail.left(), cur.x(),
+                               qMax(avail.left(), avail.right() - width() + 1));
+    const int y = (dockV && m_dockHidden)
+                      ? cur.y()
+                      : qBound(avail.top(), cur.y(),
+                               qMax(avail.top(), avail.bottom() - height() + 1));
     if (QPoint(x, y) != cur)
         move(x, y);
+}
+
+int DesktopSprite::historyLimit() const
+{
+    return m_settings ? qBound(5, m_settings->historyLimit, 500) : 50;
+}
+
+QPoint DesktopSprite::dockedPosition(bool hidden) const
+{
+    QScreen* sc = QGuiApplication::screenAt(geometry().center());
+    if (!sc)
+        sc = QGuiApplication::primaryScreen();
+    const QRect avail = sc ? sc->availableGeometry() : QRect(0, 0, 1920, 1080);
+    QPoint pos = frameGeometry().topLeft();
+    // 沿边方向钳制在可用区域内；吸附轴按探出（贴齐）/半隐藏（露出约 45%）定位
+    pos.setX(qBound(avail.left(), pos.x(),
+                    qMax(avail.left(), avail.right() - width() + 1)));
+    pos.setY(qBound(avail.top(), pos.y(),
+                    qMax(avail.top(), avail.bottom() - height() + 1)));
+    switch (m_dockEdge) {
+    case DockEdge::Left:
+        pos.setX(hidden ? avail.left() - qRound(width() * 0.55) : avail.left());
+        break;
+    case DockEdge::Right:
+        pos.setX(hidden ? avail.right() - qRound(width() * 0.45) + 1
+                        : avail.right() - width() + 1);
+        break;
+    case DockEdge::Top:
+        pos.setY(hidden ? avail.top() - qRound(height() * 0.55) : avail.top());
+        break;
+    case DockEdge::Bottom:
+        pos.setY(hidden ? avail.bottom() - qRound(height() * 0.45) + 1
+                        : avail.bottom() - height() + 1);
+        break;
+    case DockEdge::None:
+        break;
+    }
+    return pos;
+}
+
+void DesktopSprite::slideTo(const QPoint& target)
+{
+    m_slideTarget = target;
+    if (frameGeometry().topLeft() == target) {
+        if (m_slideTimer)
+            m_slideTimer->stop();
+        return;
+    }
+    if (m_slideTimer && !m_slideTimer->isActive())
+        m_slideTimer->start();
+}
+
+// 拖拽松手时调用：与可用区域任一边缘间距 <= 28px 则吸附该边（取最近边），
+// 小窗未打开时随即半隐藏；未吸附则按普通钳制回屏幕内。
+void DesktopSprite::tryDockToEdge()
+{
+    QScreen* sc = QGuiApplication::screenAt(geometry().center());
+    if (!sc)
+        sc = QGuiApplication::primaryScreen();
+    if (!sc) {
+        ensureOnScreen();
+        return;
+    }
+    const QRect avail = sc->availableGeometry();
+    const QRect geo = frameGeometry();
+    const int gaps[4] = {geo.left() - avail.left(), avail.right() - geo.right(),
+                         geo.top() - avail.top(), avail.bottom() - geo.bottom()};
+    const DockEdge edges[4] = {DockEdge::Left, DockEdge::Right,
+                               DockEdge::Top, DockEdge::Bottom};
+    int best = 0;
+    for (int i = 1; i < 4; ++i)
+        if (gaps[i] < gaps[best])
+            best = i;
+    if (gaps[best] > 28) {
+        m_dockEdge = DockEdge::None;
+        m_dockHidden = false;
+        ensureOnScreen();
+        return;
+    }
+    m_dockEdge = edges[best];
+    if (m_panelOpen) {
+        m_dockHidden = false;
+        slideTo(dockedPosition(false));
+    } else if (m_hover) {
+        // 松手时指针还在精灵上：先贴齐探出，离开后由 m_dockHideTimer 缩回
+        m_dockHidden = false;
+        slideTo(dockedPosition(false));
+        m_dockHideTimer->start();
+    } else {
+        m_dockHidden = true;
+        slideTo(dockedPosition(true));
+    }
+}
+
+void DesktopSprite::openActionWheel()
+{
+    if (!m_wheel) {
+        auto* wheel = new ActionWheel;
+        wheel->onAction = [this](const QString& action) {
+            if (action == QLatin1String("hide"))
+                emit hideRequested();
+            else if (action == QLatin1String("quit"))
+                emit quitRequested();
+            else
+                emit actionRequested(action);
+        };
+        m_wheel = wheel;
+    }
+    // 半隐藏时先探出，轮盘以探出后的中心为圆心
+    if (m_dockHidden) {
+        m_dockHidden = false;
+        slideTo(dockedPosition(false));
+    }
+    if (m_dockHideTimer)
+        m_dockHideTimer->stop();
+    QScreen* sc = QGuiApplication::screenAt(geometry().center());
+    if (!sc)
+        sc = QGuiApplication::primaryScreen();
+    const QRect avail = sc ? sc->availableGeometry() : QRect(0, 0, 1920, 1080);
+    static_cast<ActionWheel*>(m_wheel)->popupAt(geometry().center(), avail);
 }
 
 void DesktopSprite::positionPanel()
@@ -739,6 +1123,12 @@ void DesktopSprite::openPanel()
 {
     if (!m_panel)
         return;
+    if (m_dockHideTimer)
+        m_dockHideTimer->stop();
+    if (m_dockHidden) { // 半隐藏时打开小窗先探出贴齐
+        m_dockHidden = false;
+        slideTo(dockedPosition(false));
+    }
     positionPanel(); // 先按当前屏幕钳制尺寸
     if (!m_panelOpen) {
         // 贴在精灵靠屏幕内侧的一边，底部与精灵大致对齐
@@ -764,6 +1154,9 @@ void DesktopSprite::collapsePanel()
     if (m_panel)
         m_panel->hide();
     m_panelOpen = false;
+    // 已贴边且指针不在精灵上：收起小窗后延迟缩回半隐藏
+    if (m_dockEdge != DockEdge::None && !m_hover && m_dockHideTimer)
+        m_dockHideTimer->start();
     update();
 }
 
@@ -803,6 +1196,14 @@ void DesktopSprite::hideEvent(QHideEvent* e)
 {
     if (m_animTimer)
         m_animTimer->stop(); // 隐藏时停表，不再 20fps 常驻
+    if (m_slideTimer)
+        m_slideTimer->stop();
+    if (m_dockHideTimer)
+        m_dockHideTimer->stop();
+    if (m_longPressTimer)
+        m_longPressTimer->stop();
+    if (m_wheel && m_wheel->isVisible())
+        m_wheel->hide();
     if (m_panel && m_panel->isVisible())
         collapsePanel();
     QWidget::hideEvent(e);
@@ -866,6 +1267,15 @@ void DesktopSprite::refreshHistoryLists()
     }
 }
 
+void DesktopSprite::setVocabStore(VocabStore* store)
+{
+    m_vocabStore = store;
+    // 小窗三处文本区都可划词查词（OCR 结果 / 原文 / 译文）
+    installDictionaryLookup(m_ocrText, m_settings, m_vocabStore);
+    installDictionaryLookup(m_src, m_settings, m_vocabStore);
+    installDictionaryLookup(m_dst, m_settings, m_vocabStore);
+}
+
 // ================================================================ 设置同步
 
 void DesktopSprite::recreateTranslator()
@@ -877,9 +1287,10 @@ void DesktopSprite::recreateTranslator()
     }
     if (!m_settings)
         return;
-    m_translator = new Translator(m_settings->translator, m_settings->deeplKey,
-                                  m_settings->baiduAppId, m_settings->baiduKey,
-                                  m_settings->localModelPath, m_settings->localThreads, this);
+    m_translator = new Translator(m_settings->translator, m_settings->aiProtocol,
+                                  m_settings->aiBaseUrl, m_settings->aiApiKey,
+                                  m_settings->aiModel, m_settings->localModelPath,
+                                  m_settings->localThreads, this);
     m_translator->setProxy(m_settings->proxyMode, m_settings->proxyHost, m_settings->proxyPort);
 
     connect(m_translator, &Translator::translated, this,
@@ -896,11 +1307,13 @@ void DesktopSprite::recreateTranslator()
                     return;
                 }
                 m_transBusy = false;
-                m_dst->setPlainText(text);
+                const QString fixed = Glossary::fixTranslated(
+                    text, m_settings && m_settings->glossaryEnabled);
+                m_dst->setPlainText(fixed);
                 m_transHistoryData.removeIf(
                     [this](const QPair<QString, QString>& p) { return p.first == m_requestText; });
-                m_transHistoryData.prepend({m_requestText, text});
-                while (m_transHistoryData.size() > kHistoryMax)
+                m_transHistoryData.prepend({m_requestText, fixed});
+                while (m_transHistoryData.size() > historyLimit())
                     m_transHistoryData.removeLast();
                 refreshHistoryLists();
                 updateTranslateCounts();
@@ -914,7 +1327,7 @@ void DesktopSprite::recreateTranslator()
                               .arg(Translator::langDisplayName(src),
                                    Translator::langDisplayName(dst),
                                    Translator::displayName(m_requestEngine))
-                              .arg(text.size()));
+                              .arg(fixed.size()));
                 if (m_pendingRetranslate) {
                     m_pendingRetranslate = false;
                     if (!m_src->toPlainText().trimmed().isEmpty())
@@ -1041,7 +1454,7 @@ void DesktopSprite::recognizeImage(const QImage& image, bool thenTranslate)
                 }
                 m_ocrHistoryData.removeAll(text);
                 m_ocrHistoryData.prepend(text);
-                while (m_ocrHistoryData.size() > kHistoryMax)
+                while (m_ocrHistoryData.size() > historyLimit())
                     m_ocrHistoryData.removeLast();
                 refreshHistoryLists();
                 if (thenTranslate) {
@@ -1164,7 +1577,9 @@ void DesktopSprite::startTranslate()
     updateBusyUi();
     setStatus(QStringLiteral("翻译中（引擎：%1）…")
                   .arg(Translator::displayName(m_requestEngine)));
-    m_translator->translate(text, m_ocrLang, target, m_settings->fallbackLang);
+    m_translator->translate(
+        text, m_ocrLang, target, m_settings->fallbackLang,
+        Glossary::hintForText(text, m_settings->glossaryEnabled));
 }
 
 void DesktopSprite::pasteClipboard()
@@ -1283,6 +1698,29 @@ void DesktopSprite::paintEvent(QPaintEvent*)
     const qreal bob = m_ocrBusy ? 0.0 : std::sin(phase) * 2.2;
     const qreal breathe = m_ocrBusy ? 1.0 : 1.0 + std::sin(phase * 0.7) * 0.012;
 
+    // 闲置小动作（仅待机、未拖拽时；复用 20fps 动画帧，纯绘制变换不卡顿）：
+    // 眨眼 = 每约 3.7s 一次纵向缩放下压；探头 = 每约 9.5s 一次横移 + 轻倾 + 微放大。
+    qreal blinkSquash = 1.0;
+    qreal peekOffsetX = 0.0;
+    qreal peekTilt = 0.0;
+    qreal peekScale = 1.0;
+    if (!m_ocrBusy && !m_dragging) {
+        const int blinkPhase = m_frames % 74;
+        const qreal blink = blinkPhase == 0 ? 0.5 : blinkPhase == 1 ? 1.0
+                            : blinkPhase == 2 ? 0.5 : 0.0;
+        blinkSquash = 1.0 - 0.04 * blink;
+        if (!m_panelOpen) {
+            const int peekPhase = m_frames % 190;
+            if (peekPhase < 26) {
+                const qreal env = std::sin(3.141592653589793 * peekPhase / 26.0);
+                const qreal dir = ((m_frames / 190) % 2 == 0) ? 1.0 : -1.0;
+                peekOffsetX = env * 5.0 * dir;
+                peekTilt = env * 2.4 * dir;
+                peekScale = 1.0 + 0.025 * env;
+            }
+        }
+    }
+
     // 底部柔和投影（随漂浮反向缩放）
     {
         const qreal shScale = 1.0 - bob * 0.03;
@@ -1314,12 +1752,25 @@ void DesktopSprite::paintEvent(QPaintEvent*)
     const QRectF area(7, 4 + bob, width() - 14, height() - 20);
     QRectF spriteRect = area;
     if (!m_sprite.isNull()) {
-        const QSizeF scaled = QSizeF(m_sprite.size())
-                                  .scaled(area.size() * breathe, Qt::KeepAspectRatio);
-        spriteRect = QRectF(QPointF(area.center().x() - scaled.width() / 2.0,
+        QSizeF scaled = QSizeF(m_sprite.size())
+                            .scaled(area.size() * breathe, Qt::KeepAspectRatio);
+        scaled.setWidth(scaled.width() * peekScale);
+        scaled.setHeight(scaled.height() * peekScale * blinkSquash);
+        spriteRect = QRectF(QPointF(area.center().x() + peekOffsetX - scaled.width() / 2.0,
                                     area.bottom() - scaled.height()),
                             scaled);
-        p.drawPixmap(spriteRect, m_sprite, m_sprite.rect());
+        if (qFuzzyIsNull(peekTilt)) {
+            p.drawPixmap(spriteRect, m_sprite, m_sprite.rect());
+        } else {
+            // 探头轻倾：绕精灵底部中心旋转
+            p.save();
+            p.translate(spriteRect.center().x(), spriteRect.bottom());
+            p.rotate(peekTilt);
+            p.drawPixmap(QRectF(-scaled.width() / 2.0, -scaled.height(),
+                                scaled.width(), scaled.height()),
+                         m_sprite, m_sprite.rect());
+            p.restore();
+        }
     } else {
         // 资源缺失时的占位（不应发生）：浅蓝圆角块 + 问号
         p.setPen(QPen(QColor(0x9C, 0xC8, 0xDC), 1.6));
@@ -1353,6 +1804,35 @@ void DesktopSprite::paintEvent(QPaintEvent*)
         p.restore();
     }
 
+    // 贴边半隐藏提示：露出部分朝屏幕内侧画蓝青小箭头，示意悬停可探出
+    if (m_dockHidden && m_dockEdge != DockEdge::None) {
+        p.setPen(QPen(QColor(0x2E, 0x9F, 0xC9, 220), 2.6, Qt::SolidLine,
+                      Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(Qt::NoBrush);
+        const qreal cx = width() / 2.0;
+        const qreal cy = height() / 2.0;
+        switch (m_dockEdge) {
+        case DockEdge::Left: // 露出右半，箭头朝右
+            p.drawLine(QPointF(width() - 16, cy - 8), QPointF(width() - 8, cy));
+            p.drawLine(QPointF(width() - 8, cy), QPointF(width() - 16, cy + 8));
+            break;
+        case DockEdge::Right:
+            p.drawLine(QPointF(16, cy - 8), QPointF(8, cy));
+            p.drawLine(QPointF(8, cy), QPointF(16, cy + 8));
+            break;
+        case DockEdge::Top:
+            p.drawLine(QPointF(cx - 8, height() - 24), QPointF(cx, height() - 16));
+            p.drawLine(QPointF(cx, height() - 16), QPointF(cx + 8, height() - 24));
+            break;
+        case DockEdge::Bottom:
+            p.drawLine(QPointF(cx - 8, 16), QPointF(cx, 8));
+            p.drawLine(QPointF(cx, 8), QPointF(cx + 8, 16));
+            break;
+        case DockEdge::None:
+            break;
+        }
+    }
+
     // 完成 / 出错短暂提示气泡
     if (m_feedbackKind != 0 && !m_feedbackText.isEmpty()) {
         QFont f = font();
@@ -1375,8 +1855,19 @@ void DesktopSprite::mousePressEvent(QMouseEvent* e)
     if (e->button() == Qt::LeftButton) {
         m_pressed = true;
         m_dragging = false;
+        m_suppressClick = false;
         m_pressGlobal = e->globalPosition().toPoint();
         m_dragOffset = m_pressGlobal - frameGeometry().topLeft();
+        if (m_dockHidden) {
+            // 半隐藏时首击只探出（触屏无悬停场景），不切换小窗
+            m_dockHidden = false;
+            m_suppressClick = true;
+            slideTo(dockedPosition(false));
+        }
+        if (m_dockHideTimer)
+            m_dockHideTimer->stop();
+        if (m_longPressTimer)
+            m_longPressTimer->start(); // 长按 550ms 打开轮盘
         e->accept();
         return;
     }
@@ -1387,8 +1878,19 @@ void DesktopSprite::mouseMoveEvent(QMouseEvent* e)
 {
     if (m_pressed && (e->buttons() & Qt::LeftButton)) {
         const QPoint g = e->globalPosition().toPoint();
-        if (!m_dragging && (g - m_pressGlobal).manhattanLength() >= 5)
+        if (!m_dragging && (g - m_pressGlobal).manhattanLength() >= 5) {
             m_dragging = true;
+            m_suppressClick = false;
+            if (m_longPressTimer)
+                m_longPressTimer->stop();
+            // 开始拖拽即解除吸附与滑动，松手时重新判定贴边
+            m_dockEdge = DockEdge::None;
+            m_dockHidden = false;
+            if (m_slideTimer)
+                m_slideTimer->stop();
+            if (m_dockHideTimer)
+                m_dockHideTimer->stop();
+        }
         if (m_dragging) {
             move(g - m_dragOffset);
             if (m_panel && m_panel->isVisible())
@@ -1404,15 +1906,20 @@ void DesktopSprite::mouseReleaseEvent(QMouseEvent* e)
 {
     if (e->button() == Qt::LeftButton && m_pressed) {
         const bool wasDrag = m_dragging;
+        const bool suppress = m_suppressClick;
         m_pressed = false;
         m_dragging = false;
+        m_suppressClick = false;
+        if (m_longPressTimer)
+            m_longPressTimer->stop();
         if (wasDrag) {
-            ensureOnScreen(); // 拖拽钳制回屏幕后小窗再跟随一次
+            tryDockToEdge(); // 靠近边缘吸附半隐藏，否则钳制回屏幕内
             if (m_panel && m_panel->isVisible())
                 positionPanel();
-        } else {
+        } else if (!suppress) {
             setPanelOpen(!m_panelOpen);
         }
+        // suppress：长按已开轮盘或半隐藏首击探出，松手不切换小窗
         e->accept();
         return;
     }
@@ -1421,30 +1928,20 @@ void DesktopSprite::mouseReleaseEvent(QMouseEvent* e)
 
 void DesktopSprite::contextMenuEvent(QContextMenuEvent* e)
 {
-    QMenu menu(this);
-    QAction* shotAct = menu.addAction(QStringLiteral("截图"));
-    connect(shotAct, &QAction::triggered, this, &DesktopSprite::screenshotRequested);
-    QAction* ocrAct = menu.addAction(QStringLiteral("OCR 剪贴板图片"));
-    connect(ocrAct, &QAction::triggered, this, &DesktopSprite::ocrClipboardRequested);
-    QAction* textAct = menu.addAction(QStringLiteral("文字翻译窗口"));
-    connect(textAct, &QAction::triggered, this, &DesktopSprite::textWindowRequested);
-    menu.addSeparator();
-    QAction* panelAct = menu.addAction(m_panelOpen ? QStringLiteral("收起精灵小窗")
-                                                   : QStringLiteral("打开精灵小窗"));
-    connect(panelAct, &QAction::triggered, this, [this] { setPanelOpen(!m_panelOpen); });
-    QAction* hideAct = menu.addAction(QStringLiteral("隐藏桌面精灵"));
-    connect(hideAct, &QAction::triggered, this, &DesktopSprite::hideRequested);
-    menu.addSeparator();
-    QAction* settingsAct = menu.addAction(QStringLiteral("设置…"));
-    connect(settingsAct, &QAction::triggered, this, &DesktopSprite::settingsRequested);
-    QAction* quitAct = menu.addAction(QStringLiteral("退出"));
-    connect(quitAct, &QAction::triggered, this, &DesktopSprite::quitRequested);
-    menu.exec(e->globalPos());
+    // 右键打开快捷动作轮盘（原菜单的隐藏/退出保留在轮盘底部）
+    openActionWheel();
+    e->accept();
 }
 
 void DesktopSprite::enterEvent(QEnterEvent* e)
 {
     m_hover = true;
+    if (m_dockHideTimer)
+        m_dockHideTimer->stop();
+    if (m_dockHidden) { // 悬停探出
+        m_dockHidden = false;
+        slideTo(dockedPosition(false));
+    }
     update();
     QWidget::enterEvent(e);
 }
@@ -1452,6 +1949,9 @@ void DesktopSprite::enterEvent(QEnterEvent* e)
 void DesktopSprite::leaveEvent(QEvent* e)
 {
     m_hover = false;
+    // 已贴边且小窗未开：离开后延迟缩回半隐藏
+    if (m_dockEdge != DockEdge::None && !m_panelOpen && !m_dragging && m_dockHideTimer)
+        m_dockHideTimer->start();
     update();
     QWidget::leaveEvent(e);
 }

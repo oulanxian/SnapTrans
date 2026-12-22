@@ -18,10 +18,14 @@ class QPushButton;
 class QStackedWidget;
 class QTimer;
 class Translator;
+class VocabStore;
 
 // 桌面精灵：常驻屏幕右下角的悬浮小助手（定版 Q 版精灵图，可在屏幕内拖动）。
 // 左键单击精灵展开 / 收起小窗；小窗内可直接 OCR 剪贴板图片、输入或粘贴文字翻译；
 // 截图工具栏的 OCR 与截图翻译结果也会直接送到精灵小窗里显示。
+// 拖到屏幕边缘松手自动贴边半隐藏，悬停探出；右键或左键长按打开快捷动作轮盘
+// （截图 / OCR / 翻译 / 历史 / 设置，经 actionRequested 发出，见信号注释）。
+// 闲置时有呼吸缩放、眨眼缩放与偶尔探头小动作（复用可见时才运行的动画定时器）。
 class DesktopSprite : public QWidget
 {
     Q_OBJECT
@@ -34,6 +38,8 @@ public:
     void collapsePanel();
     bool isPanelOpen() const;
     void refreshSettings();                    // 设置重载后刷新模型标识、引擎与目标语言
+    // 生词本（总控持有）：注入后小窗文本区双击/右键可划词查词并收藏
+    void setVocabStore(VocabStore* store);
 
     void recognizeClipboard();                 // OCR 剪贴板图片，结果直接显示在小窗 OCR 页
     void recognizeImage(const QImage& image, bool thenTranslate); // 截图 OCR / 截图翻译 → 小窗
@@ -45,6 +51,15 @@ signals:
     void settingsRequested();
     void hideRequested();
     void quitRequested();
+    // 快捷动作轮盘选中项（右键 / 长按打开）。action 取值：
+    //   "capture"   截图
+    //   "ocr"       OCR（剪贴板图片）
+    //   "translate" 翻译（文字翻译窗口）
+    //   "history"   历史（由总控/集成方接历史窗口；精灵自身不打开）
+    //   "settings"  设置
+    // 注意：轮盘只发本信号，不再叠加发上面的旧信号，避免总控双重触发；
+    // 旧信号保留给其他入口（如后续菜单）使用。
+    void actionRequested(const QString& action);
 
 protected:
     void paintEvent(QPaintEvent* e) override;
@@ -60,6 +75,7 @@ protected:
 
 private:
     enum class Mode { Ocr, Translate };
+    enum class DockEdge { None, Left, Right, Top, Bottom };
 
     void buildPanel();
     QWidget* buildOcrPage();
@@ -67,6 +83,12 @@ private:
     void placeDefault();
     void ensureOnScreen();
     void positionPanel();
+    // 贴边吸附：拖拽松手时若靠近可用区域边缘则吸附并半隐藏；悬停探出、离开缩回。
+    void tryDockToEdge();
+    QPoint dockedPosition(bool hidden) const; // 当前吸附边下探出/半隐藏的目标位置
+    void slideTo(const QPoint& target);      // 平滑滑动到目标位置（16ms 步进）
+    void openActionWheel();                  // 右键 / 长按快捷动作轮盘
+    int historyLimit() const;                // 设置里的历史上限（钳制 5~500）
     void setPanelOpen(bool open);
     void showMode(Mode mode);
     void updateHeaderStatus();
@@ -89,6 +111,7 @@ private:
     void refreshHistoryLists();
 
     const AppSettings* m_settings = nullptr;
+    VocabStore* m_vocabStore = nullptr;
     QPixmap m_sprite;                          // 定版精灵图（内嵌资源）
 
     // 小窗
@@ -148,11 +171,19 @@ private:
     bool m_pressed = false;
     bool m_dragging = false;
     bool m_hover = false;
+    bool m_suppressClick = false; // 长按已开轮盘 / 半隐藏时首击只探出，不切换小窗
     QPoint m_pressGlobal;
     QPoint m_dragOffset;
     QPoint m_panelOffset;
     QTimer* m_animTimer = nullptr;
     QTimer* m_feedbackTimer = nullptr;
+    QTimer* m_longPressTimer = nullptr; // 左键长按 550ms 打开轮盘
+    QTimer* m_slideTimer = nullptr;     // 贴边探出/缩回滑动
+    QTimer* m_dockHideTimer = nullptr;  // 离开后延迟缩回（防边缘抖动）
+    QPoint m_slideTarget;
+    DockEdge m_dockEdge = DockEdge::None;
+    bool m_dockHidden = false;          // 已贴边且处于半隐藏位置
+    QWidget* m_wheel = nullptr;         // 动作轮盘（.cpp 内实现类，无 Q_OBJECT）
     int m_frames = 0;
     int m_feedbackKind = 0;     // 0 无 / 1 完成 / 2 出错
     QString m_feedbackText;

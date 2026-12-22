@@ -2,6 +2,7 @@
 
 #include "appsettings.h"
 #include "translator.h"
+#include "vocabui.h"
 #include "uistyle.h"
 
 #include <QCheckBox>
@@ -10,13 +11,17 @@
 #include <QFont>
 #include <QGuiApplication>
 #include <QHBoxLayout>
+#include <QHeaderView>
 #include <QLabel>
+#include <QRegularExpression>
 #include <QScreen>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QShortcut>
 #include <QSignalBlocker>
 #include <QSplitter>
+#include <QStackedWidget>
+#include <QTableWidget>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -89,6 +94,16 @@ TextTranslateDialog::TextTranslateDialog(const AppSettings* settings, QWidget* p
     m_auto->setChecked(true);
     m_auto->setToolTip(QStringLiteral("输入停顿约 0.7 秒或粘贴后自动翻译；关闭后需点击「翻译」或按 Ctrl+Enter"));
     langRow->addWidget(m_auto);
+    m_compareBtn = new QPushButton(QStringLiteral("对照双栏"), langCard);
+    m_compareBtn->setCheckable(true);
+    m_compareBtn->setToolTip(QStringLiteral(
+        "切换到对照模式：原文与译文逐段对齐显示、同步滚动；"
+        "对照表为只读，再点一次回到编辑模式"));
+    langRow->addWidget(m_compareBtn);
+    m_glossaryBtn = new QPushButton(QStringLiteral("术语表"), langCard);
+    m_glossaryBtn->setToolTip(QStringLiteral(
+        "维护源术语 → 目标译法；译文中残留的源术语会被强制替换"));
+    langRow->addWidget(m_glossaryBtn);
     root->addWidget(langCard);
 
     // ---------------- 原文 / 译文 ----------------
@@ -133,7 +148,36 @@ TextTranslateDialog::TextTranslateDialog(const AppSettings* settings, QWidget* p
     split->setStretchFactor(0, 1);
     split->setStretchFactor(1, 1);
     split->setSizes({440, 440});
-    root->addWidget(split, 1);
+
+    // 对照双栏页：每行一段原文/译文，行高按较长一段自适应，
+    // 单滚动条天然同步（不会出现两栏滚动错位）
+    auto* compareCard = UiStyle::card(this);
+    auto* compareLay = new QVBoxLayout(compareCard);
+    compareLay->setContentsMargins(12, 10, 12, 12);
+    compareLay->setSpacing(8);
+    auto* compareHead = new QHBoxLayout;
+    compareHead->setSpacing(8);
+    compareHead->addWidget(UiStyle::section(QStringLiteral("对照（逐段对齐 · 只读）"),
+                                            compareCard));
+    compareHead->addStretch(1);
+    compareHead->addWidget(UiStyle::muted(
+        QStringLiteral("再点「对照双栏」回到编辑模式"), compareCard));
+    compareLay->addLayout(compareHead);
+    m_compare = new QTableWidget(0, 2, compareCard);
+    m_compare->setHorizontalHeaderLabels({QStringLiteral("原文"),
+                                          QStringLiteral("译文")});
+    m_compare->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    m_compare->verticalHeader()->setVisible(false);
+    m_compare->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_compare->setSelectionMode(QAbstractItemView::NoSelection);
+    m_compare->setWordWrap(true);
+    m_compare->setShowGrid(true);
+    compareLay->addWidget(m_compare, 1);
+
+    m_stack = new QStackedWidget(this);
+    m_stack->addWidget(split);       // 页 0：编辑双栏（原有）
+    m_stack->addWidget(compareCard); // 页 1：对照双栏
+    root->addWidget(m_stack, 1);
 
     // 编辑区字号稍大一点，阅读更轻松
     QFont editFont = m_input->font();
@@ -148,6 +192,9 @@ TextTranslateDialog::TextTranslateDialog(const AppSettings* settings, QWidget* p
     m_copyBtn = new QPushButton(QStringLiteral("复制译文"), this);
     m_copyBtn->setToolTip(QStringLiteral("把译文复制到剪贴板"));
     m_copyBtn->setEnabled(false);
+    m_copyCompareBtn = new QPushButton(QStringLiteral("复制对照"), this);
+    m_copyCompareBtn->setToolTip(QStringLiteral("把原文与译文逐段交替复制到剪贴板"));
+    m_copyCompareBtn->setEnabled(false);
     auto* pasteBtn = new QPushButton(QStringLiteral("粘贴"), this);
     pasteBtn->setToolTip(QStringLiteral("把剪贴板中的文字填入原文"));
     auto* clearBtn = UiStyle::ghostButton(QStringLiteral("清空"), this);
@@ -155,6 +202,7 @@ TextTranslateDialog::TextTranslateDialog(const AppSettings* settings, QWidget* p
 
     btnRow->addWidget(m_translateBtn);
     btnRow->addWidget(m_copyBtn);
+    btnRow->addWidget(m_copyCompareBtn);
     btnRow->addWidget(pasteBtn);
     btnRow->addWidget(clearBtn);
     btnRow->addStretch(1);
@@ -177,6 +225,8 @@ TextTranslateDialog::TextTranslateDialog(const AppSettings* settings, QWidget* p
     });
     connect(m_input, &QPlainTextEdit::textChanged, this, [this] {
         updateCount();
+        if (m_stack && m_stack->currentIndex() == 1)
+            refreshCompare(); // 对照模式下原文变化同步刷新左栏
         if (m_settingText)
             return;
         if (m_busy && m_input->toPlainText().trimmed() != m_requestText) {
@@ -218,6 +268,9 @@ TextTranslateDialog::TextTranslateDialog(const AppSettings* settings, QWidget* p
     connect(m_dstLang, &QComboBox::currentIndexChanged, this, onLangChanged);
     connect(m_translateBtn, &QPushButton::clicked, this, &TextTranslateDialog::translateNow);
     connect(m_copyBtn, &QPushButton::clicked, this, &TextTranslateDialog::copyResult);
+    connect(m_copyCompareBtn, &QPushButton::clicked, this, &TextTranslateDialog::copyCompare);
+    connect(m_compareBtn, &QPushButton::toggled, this, &TextTranslateDialog::setCompareMode);
+    connect(m_glossaryBtn, &QPushButton::clicked, this, &TextTranslateDialog::openGlossary);
     connect(swapBtn, &QPushButton::clicked, this, &TextTranslateDialog::swapLanguages);
     connect(pasteBtn, &QPushButton::clicked, this, &TextTranslateDialog::pasteClipboard);
     connect(clearBtn, &QPushButton::clicked, this, &TextTranslateDialog::clearAll);
@@ -229,11 +282,17 @@ TextTranslateDialog::TextTranslateDialog(const AppSettings* settings, QWidget* p
     scEnter->setContext(Qt::WidgetWithChildrenShortcut);
     connect(scEnter, &QShortcut::activated, this, &TextTranslateDialog::translateNow);
 
+    QString glossaryErr;
+    m_glossary.load(QString(), &glossaryErr); // 损坏不阻断翻译，状态行说明
+    updateGlossaryButton();
     ensureTranslator();
     clearOutput();
     updateCount();
-    setStatus(QStringLiteral("就绪 · 引擎：%1 · 输入或粘贴文字后自动翻译")
-                  .arg(Translator::displayName(m_settings->translator)));
+    if (!glossaryErr.isEmpty())
+        setStatus(glossaryErr, true);
+    else
+        setStatus(QStringLiteral("就绪 · 引擎：%1 · 输入或粘贴文字后自动翻译")
+                      .arg(Translator::displayName(m_settings->translator)));
 }
 
 QString TextTranslateDialog::truncateWithNotice(const QString& text)
@@ -293,8 +352,9 @@ void TextTranslateDialog::focusInput()
 void TextTranslateDialog::ensureTranslator()
 {
     const QChar sep(0x1f);
-    const QString sig = m_settings->translator + sep + m_settings->deeplKey + sep
-                        + m_settings->baiduAppId + sep + m_settings->baiduKey + sep
+    const QString sig = m_settings->translator + sep + m_settings->aiProtocol + sep
+                        + m_settings->aiBaseUrl + sep + m_settings->aiApiKey + sep
+                        + m_settings->aiModel + sep
                         + m_settings->localModelPath + sep
                         + QString::number(m_settings->localThreads) + sep
                         + m_settings->proxyMode + sep + m_settings->proxyHost + sep
@@ -309,9 +369,10 @@ void TextTranslateDialog::ensureTranslator()
         setBusy(false); // 设置重载不卡「翻译中」
         m_pendingRetranslate = false;
     }
-    m_translator = new Translator(m_settings->translator, m_settings->deeplKey,
-                                  m_settings->baiduAppId, m_settings->baiduKey,
-                                  m_settings->localModelPath, m_settings->localThreads, this);
+    m_translator = new Translator(m_settings->translator, m_settings->aiProtocol,
+                                  m_settings->aiBaseUrl, m_settings->aiApiKey,
+                                  m_settings->aiModel, m_settings->localModelPath,
+                                  m_settings->localThreads, this);
     m_translator->setProxy(m_settings->proxyMode, m_settings->proxyHost, m_settings->proxyPort);
     m_translatorSig = sig;
     m_engineBadge->setText(QStringLiteral("引擎 · %1")
@@ -325,7 +386,10 @@ void TextTranslateDialog::clearOutput()
     m_output->clear();
     m_outputCount->setText(QStringLiteral("0 字"));
     m_copyBtn->setEnabled(false);
+    if (m_copyCompareBtn)
+        m_copyCompareBtn->setEnabled(false);
     m_lastDetectedSrc.clear();
+    refreshCompare(); // 对照表右栏同步清空（构造期 m_compare 未建时内部判空）
 }
 
 void TextTranslateDialog::setBusy(bool busy)
@@ -344,6 +408,23 @@ void TextTranslateDialog::cancelTranslate()
     if (m_translator)
         m_translator->cancel();
     setBusy(false);
+}
+
+void TextTranslateDialog::setVocabStore(VocabStore* store)
+{
+    m_vocabStore = store;
+    installDictionaryLookup(m_input, m_settings, m_vocabStore);
+    installDictionaryLookup(m_output, m_settings, m_vocabStore);
+}
+
+void TextTranslateDialog::reloadGlossary()
+{
+    QString err;
+    if (!m_glossary.load(QString(), &err))
+        setStatus(err, true);
+    updateGlossaryButton();
+    if (m_glossaryEditor)
+        m_glossaryEditor->reload();
 }
 
 void TextTranslateDialog::translateNow()
@@ -373,11 +454,16 @@ void TextTranslateDialog::translateNow()
     m_requestText = text;
     m_requestDst = dst;
     m_requestEngine = m_settings->translator;
+    // 术语表（设置 glossaryEnabled 开才生效）：applyBefore 清单注入 AI/
+    // 本地提示，译文后 applyAfter 强制修正；命中数在状态行回显
+    const bool glossaryOn = m_settings->glossaryEnabled;
+    m_glossaryHits = glossaryOn ? int(m_glossary.matchedEntries(text).size()) : 0;
     setBusy(true);
     setStatus(QStringLiteral("翻译中（引擎：%1）…")
                   .arg(Translator::displayName(m_settings->translator)));
     m_translator->translate(text, src == QLatin1String("auto") ? QString() : src,
-                           dst, m_settings->fallbackLang);
+                           dst, m_settings->fallbackLang,
+                           glossaryOn ? m_glossary.applyBefore(text) : QString());
 }
 
 void TextTranslateDialog::onTranslated(const QString& src, const QString& text)
@@ -391,19 +477,31 @@ void TextTranslateDialog::onTranslated(const QString& src, const QString& text)
     }
     setBusy(false);
     m_lastDetectedSrc = src;
-    m_output->setPlainText(text);
-    m_outputCount->setText(QStringLiteral("%1 字").arg(text.size()));
-    m_copyBtn->setEnabled(!text.isEmpty());
+    int glossaryReplaced = 0;
+    const QString fixed = m_settings->glossaryEnabled
+                              ? m_glossary.applyAfter(text, &glossaryReplaced)
+                              : text;
+    m_output->setPlainText(fixed);
+    m_outputCount->setText(QStringLiteral("%1 字").arg(fixed.size()));
+    m_copyBtn->setEnabled(!fixed.isEmpty());
+    m_copyCompareBtn->setEnabled(!fixed.isEmpty()
+                                 && !m_input->toPlainText().trimmed().isEmpty());
+    refreshCompare();
 
     // 状态行用请求时的目标语言/引擎（自动检测源=目标时 Translator 改用备用目标）
     QString dst = m_requestDst;
     if (Translator::normalizeLang(src) == Translator::normalizeLang(dst))
         dst = m_settings->fallbackLang;
 
-    setStatus(QStringLiteral("已翻译：%1 → %2 · 引擎：%3 · 译文 %4 字")
-                  .arg(Translator::langDisplayName(src), Translator::langDisplayName(dst),
-                       Translator::displayName(m_requestEngine))
-                  .arg(text.size()));
+    QString status = QStringLiteral("已翻译：%1 → %2 · 引擎：%3 · 译文 %4 字")
+                         .arg(Translator::langDisplayName(src),
+                              Translator::langDisplayName(dst),
+                              Translator::displayName(m_requestEngine))
+                         .arg(fixed.size());
+    if (m_glossaryHits > 0)
+        status += QStringLiteral(" · 术语表命中 %1 条，译文已强制修正 %2 处")
+                      .arg(m_glossaryHits).arg(glossaryReplaced);
+    setStatus(status);
     if (m_pendingRetranslate) {
         m_pendingRetranslate = false;
         if (!m_input->toPlainText().trimmed().isEmpty())
@@ -530,4 +628,140 @@ void TextTranslateDialog::updateCount()
     m_inputCount->setText(QStringLiteral("%1 字").arg(n));
     if (m_output->toPlainText().isEmpty())
         m_outputCount->setText(QStringLiteral("0 字"));
+}
+
+// ================================================================ 对照双栏
+
+QList<QPair<QString, QString>> TextTranslateDialog::alignParagraphs(const QString& src,
+                                                                    const QString& dst)
+{
+    auto splitParas = [](const QString& t) {
+        QStringList out;
+        const QString norm = QString(t).replace(QStringLiteral("\r\n"),
+                                                QStringLiteral("\n"));
+        for (const QString& p : norm.split(QRegularExpression(QStringLiteral("\n\\s*\n"))))
+            if (!p.trimmed().isEmpty())
+                out.push_back(p.trimmed());
+        return out;
+    };
+    auto splitLines = [](const QString& t) {
+        QStringList out;
+        const QString norm = QString(t).replace(QStringLiteral("\r\n"),
+                                                QStringLiteral("\n"));
+        for (const QString& p : norm.split(QLatin1Char('\n')))
+            if (!p.trimmed().isEmpty())
+                out.push_back(p.trimmed());
+        return out;
+    };
+    QStringList a = splitParas(src);
+    QStringList b = splitParas(dst);
+    const QStringList la = splitLines(src);
+    const QStringList lb = splitLines(dst);
+    if (a.size() != b.size()) {
+        // 段数不一致（如引擎合并/拆分段落）时改按单行切分，取更接近的一组
+        if (qAbs(la.size() - lb.size()) < qAbs(a.size() - b.size())) {
+            a = la;
+            b = lb;
+        }
+    } else if (a.size() <= 1 && (la.size() > 1 || lb.size() > 1)) {
+        // 双方都是单段但有多行：按行对齐才有对照意义
+        a = la;
+        b = lb;
+    }
+    QList<QPair<QString, QString>> out;
+    const qsizetype n = qMax(a.size(), b.size());
+    for (qsizetype i = 0; i < n; ++i)
+        out.push_back({i < a.size() ? a[i] : QString(),
+                       i < b.size() ? b[i] : QString()});
+    return out;
+}
+
+void TextTranslateDialog::setCompareMode(bool on)
+{
+    if (!m_stack)
+        return;
+    m_stack->setCurrentIndex(on ? 1 : 0);
+    if (on) {
+        refreshCompare();
+        if (m_output->toPlainText().trimmed().isEmpty())
+            setStatus(QStringLiteral("对照模式：尚无译文，翻译完成后逐段对齐显示"));
+    } else {
+        m_input->setFocus(Qt::OtherFocusReason);
+    }
+}
+
+void TextTranslateDialog::refreshCompare()
+{
+    if (!m_compare || !m_input || !m_output)
+        return;
+    const auto pairs = alignParagraphs(m_input->toPlainText(),
+                                       m_output->toPlainText());
+    m_compare->setRowCount(0);
+    for (const auto& [src, dst] : pairs) {
+        const int r = m_compare->rowCount();
+        m_compare->insertRow(r);
+        auto* srcItem = new QTableWidgetItem(src);
+        srcItem->setTextAlignment(Qt::AlignLeft | Qt::AlignTop);
+        auto* dstItem = new QTableWidgetItem(dst);
+        dstItem->setTextAlignment(Qt::AlignLeft | Qt::AlignTop);
+        m_compare->setItem(r, 0, srcItem);
+        m_compare->setItem(r, 1, dstItem);
+    }
+    m_compare->resizeRowsToContents();
+}
+
+void TextTranslateDialog::copyCompare()
+{
+    const auto pairs = alignParagraphs(m_input->toPlainText(),
+                                       m_output->toPlainText());
+    if (pairs.isEmpty()) {
+        setStatus(QStringLiteral("还没有可复制的对照内容"), true);
+        return;
+    }
+    QStringList blocks;
+    for (const auto& [src, dst] : pairs) {
+        QString block;
+        if (!src.isEmpty())
+            block += src;
+        if (!dst.isEmpty())
+            block += (block.isEmpty() ? QString() : QStringLiteral("\n")) + dst;
+        if (!block.isEmpty())
+            blocks.push_back(block);
+    }
+    QGuiApplication::clipboard()->setText(blocks.join(QStringLiteral("\n\n")));
+    setStatus(QStringLiteral("对照文本已复制到剪贴板（%1 段）").arg(pairs.size()));
+}
+
+// ================================================================ 术语表
+
+void TextTranslateDialog::updateGlossaryButton()
+{
+    if (m_glossaryBtn)
+        m_glossaryBtn->setText(m_glossary.count() > 0
+                                   ? QStringLiteral("术语表（%1）").arg(m_glossary.count())
+                                   : QStringLiteral("术语表"));
+}
+
+void TextTranslateDialog::openGlossary()
+{
+    if (!m_glossaryEditor) {
+        m_glossaryEditor = new GlossaryEditor(this);
+        connect(m_glossaryEditor, &GlossaryEditor::saved, this, [this] {
+            QString err;
+            if (!m_glossary.load(QString(), &err)) {
+                setStatus(err, true);
+                return;
+            }
+            updateGlossaryButton();
+            // 术语变了：自动翻译开且有原文时立即按新术语重译
+            if (m_auto->isChecked() && !m_input->toPlainText().trimmed().isEmpty()
+                && !m_busy)
+                translateNow();
+        });
+    } else {
+        m_glossaryEditor->reload();
+    }
+    m_glossaryEditor->show();
+    m_glossaryEditor->raise();
+    m_glossaryEditor->activateWindow();
 }

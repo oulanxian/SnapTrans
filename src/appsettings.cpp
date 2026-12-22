@@ -1,6 +1,7 @@
 #include "appsettings.h"
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -39,17 +40,23 @@ hotkeyOcrClipboard=Ctrl+Alt+O
 saveDir=
 ; OCR 模型等级：tiny（最快、体积最小）| small（均衡，默认）| medium（精度优先，较慢）
 ocrModel=small
-; 翻译引擎：local（本地混元 Hy-MT3 大模型，离线，默认）| google_free（免密钥，需可达 google）| deepl | baidu | mymemory
+; 翻译引擎：local（本地混元 Hy-MT3 大模型，离线，默认）| ai（AI 模型，需在下方填协议/地址/密钥/模型）| google_free（免密钥，需可达 google）| mymemory
 translator=local
 ; 目标语言：zh en ja ko fr de ru es
 targetLang=zh
 ; 当识别出的语言与目标语言相同时，改用此备用目标
 fallbackLang=en
-; DeepL API 密钥（free 版以 :fx 结尾）
-deeplKey=
-; 百度翻译开放平台 APP ID 与密钥
-baiduAppId=
-baiduKey=
+; AI 模型协议：openai（OpenAI 兼容接口）| anthropic（Claude）| gemini（Google Gemini）
+aiProtocol=openai
+; AI 接口地址（末尾斜杠、带不带 /v1 或 /v1beta 均可自动容错）
+;   openai 示例：https://api.openai.com（或任意 OpenAI 兼容网关）
+;   anthropic 示例：https://api.anthropic.com
+;   gemini 示例：https://generativelanguage.googleapis.com
+aiBaseUrl=https://api.openai.com
+; AI 服务 API 密钥（明文，勿分享本文件）
+aiApiKey=
+; AI 模型名（可在设置里“获取模型”后选择，或手动填写，如 gpt-4o-mini）
+aiModel=
 ; 本地翻译模型（GGUF，相对路径基于程序目录；留空使用默认）
 localModelPath=models/Hy-MT3-1.8B-Q4_K_M.gguf
 ; 本地推理线程数：0 = 自动
@@ -70,6 +77,40 @@ autoBackupConfig=true
 proxyMode=none
 proxyHost=127.0.0.1
 proxyPort=10808
+
+[Capture]
+; 延时截图秒数：0（立即）| 3 | 5 | 10（触发后倒计时再进入截图，方便打开菜单/悬停状态）
+captureDelaySec=0
+; 静默截图：true 时触发截图热键直接全屏截图存文件、不打开框选界面（托盘提示保存位置）
+silentCapture=false
+; 静默截图保存目录（留空 = 跟随上面的 saveDir）
+silentCaptureDir=
+; 截图后动作链（多选，默认全关）：完成截图后自动执行
+captureActionCopy=false
+captureActionOcr=false
+captureActionPin=false
+captureActionSave=false
+; 历史记录上限（精灵 OCR / 翻译历史等，5~500）
+historyLimit=50
+; 术语表开关：开启后翻译按术语表统一专有名词译法（AI 提示注入 + 译文后强制替换）
+glossaryEnabled=false
+
+[CloudSync]
+; WebDAV 云同步：同步生词本 / 术语表 / 截图历史索引（可选含本配置文件，含密钥默认关）
+; 密码明文存于本文件，请勿分享；也可在「设置 → 云同步」里填写与测试
+enabled=false
+serverUrl=
+username=
+password=
+remoteDir=SnapTrans
+autoSync=false
+autoSyncIntervalMin=30
+syncVocab=true
+syncGlossary=true
+syncHistoryIndex=true
+syncConfig=false
+lastSyncAt=
+lastSyncStatus=
 );;";
 
 // 枚举归一化：trim + 小写 + 别名映射，不在允许集合内返回 fallback。
@@ -229,21 +270,42 @@ void AppSettings::load()
         str(QStringLiteral("General"), QStringLiteral("ocrModel"), ocrModel),
         {QStringLiteral("tiny"), QStringLiteral("small"), QStringLiteral("medium")},
         QStringLiteral("small"));
-    translator = normalizeEnum(
-        str(QStringLiteral("General"), QStringLiteral("translator"), translator),
-        {QStringLiteral("local"), QStringLiteral("google_free"), QStringLiteral("deepl"),
-         QStringLiteral("baidu"), QStringLiteral("mymemory")},
-        QStringLiteral("local"),
-        {{QStringLiteral("google"), QStringLiteral("google_free")},
-         {QStringLiteral("google-free"), QStringLiteral("google_free")},
-         {QStringLiteral("hy-mt3"), QStringLiteral("local")}});
+    {
+        // 旧引擎迁移：deepl/baidu 已下线，统一迁到 ai 并记录原引擎名供 UI 提示补填配置。
+        // 旧 deeplKey/baiduAppId/baiduKey 键行不删除（行保留式 sync 把它们当未知键原样保留），
+        // 只是不再读取。未知引擎值归一化为 local。
+        const QString raw = str(QStringLiteral("General"), QStringLiteral("translator"),
+                                translator)
+                                .toLower();
+        if (raw == QLatin1String("deepl")) {
+            translator = QStringLiteral("ai");
+            legacyEngineMigrated = QStringLiteral("DeepL");
+        } else if (raw == QLatin1String("baidu")) {
+            translator = QStringLiteral("ai");
+            legacyEngineMigrated = QStringLiteral("百度翻译");
+        } else {
+            translator = normalizeEnum(
+                raw,
+                {QStringLiteral("local"), QStringLiteral("ai"),
+                 QStringLiteral("google_free"), QStringLiteral("mymemory")},
+                QStringLiteral("local"),
+                {{QStringLiteral("google"), QStringLiteral("google_free")},
+                 {QStringLiteral("google-free"), QStringLiteral("google_free")},
+                 {QStringLiteral("hy-mt3"), QStringLiteral("local")}});
+        }
+    }
     targetLang = normalizeLang(str(QStringLiteral("General"), QStringLiteral("targetLang"), targetLang),
                                QStringLiteral("zh"));
     fallbackLang = normalizeLang(str(QStringLiteral("General"), QStringLiteral("fallbackLang"), fallbackLang),
                                  QStringLiteral("en"));
-    deeplKey = str(QStringLiteral("General"), QStringLiteral("deeplKey"), QString());
-    baiduAppId = str(QStringLiteral("General"), QStringLiteral("baiduAppId"), QString());
-    baiduKey = str(QStringLiteral("General"), QStringLiteral("baiduKey"), QString());
+    aiProtocol = normalizeEnum(
+        str(QStringLiteral("General"), QStringLiteral("aiProtocol"), aiProtocol),
+        {QStringLiteral("openai"), QStringLiteral("anthropic"), QStringLiteral("gemini")},
+        QStringLiteral("openai"));
+    // aiBaseUrl：删键恢复默认地址；显式写空则保留空（视为未配置，翻译时给出填写指引）
+    aiBaseUrl = str(QStringLiteral("General"), QStringLiteral("aiBaseUrl"), aiBaseUrl);
+    aiApiKey = str(QStringLiteral("General"), QStringLiteral("aiApiKey"), QString());
+    aiModel = str(QStringLiteral("General"), QStringLiteral("aiModel"), QString());
     localModelPath = str(QStringLiteral("General"), QStringLiteral("localModelPath"), localModelPath);
     if (localModelPath.isEmpty())
         localModelPath = AppSettings().localModelPath;
@@ -295,6 +357,56 @@ void AppSettings::load()
     const int port = readKey(s, QStringLiteral("Network"), QStringLiteral("proxyPort"), proxyPort)
                          .toInt(&ok);
     proxyPort = (ok && port >= 1 && port <= 65535) ? port : 10808;
+
+    // [Capture] 截图：延时只认 0/3/5/10，其余归一化为 0（立即），避免手改出超长倒计时。
+    const int delay = readKey(s, QStringLiteral("Capture"),
+                              QStringLiteral("captureDelaySec"), captureDelaySec)
+                          .toInt(&ok);
+    captureDelaySec = (ok && (delay == 3 || delay == 5 || delay == 10)) ? delay : 0;
+    silentCapture = parseBool(readKey(s, QStringLiteral("Capture"),
+                                      QStringLiteral("silentCapture"), silentCapture),
+                              false);
+    silentCaptureDir = str(QStringLiteral("Capture"), QStringLiteral("silentCaptureDir"),
+                           QString());
+    captureActionCopy = parseBool(readKey(s, QStringLiteral("Capture"),
+                                          QStringLiteral("captureActionCopy"), captureActionCopy),
+                                  false);
+    captureActionOcr = parseBool(readKey(s, QStringLiteral("Capture"),
+                                         QStringLiteral("captureActionOcr"), captureActionOcr),
+                                 false);
+    captureActionPin = parseBool(readKey(s, QStringLiteral("Capture"),
+                                         QStringLiteral("captureActionPin"), captureActionPin),
+                                 false);
+    captureActionSave = parseBool(readKey(s, QStringLiteral("Capture"),
+                                          QStringLiteral("captureActionSave"), captureActionSave),
+                                  false);
+    const int limit = readKey(s, QStringLiteral("Capture"),
+                              QStringLiteral("historyLimit"), historyLimit)
+                          .toInt(&ok);
+    historyLimit = ok ? qBound(5, limit, 500) : 50;
+    glossaryEnabled = parseBool(readKey(s, QStringLiteral("Capture"),
+                                        QStringLiteral("glossaryEnabled"), glossaryEnabled),
+                                false);
+
+    // [CloudSync] WebDAV 云同步
+    const QString cs = QStringLiteral("CloudSync");
+    cloudSync.enabled = parseBool(readKey(s, cs, QStringLiteral("enabled"), false), false);
+    cloudSync.serverUrl = str(cs, QStringLiteral("serverUrl"), QString());
+    cloudSync.username = str(cs, QStringLiteral("username"), QString());
+    cloudSync.password = str(cs, QStringLiteral("password"), QString());
+    cloudSync.remoteDir = str(cs, QStringLiteral("remoteDir"),
+                              QStringLiteral("SnapTrans"));
+    cloudSync.autoSync = parseBool(readKey(s, cs, QStringLiteral("autoSync"), false), false);
+    const int interval = readKey(s, cs, QStringLiteral("autoSyncIntervalMin"), 30).toInt(&ok);
+    cloudSync.autoSyncIntervalMin = ok ? qBound(5, interval, 1440) : 30;
+    cloudSync.syncVocab = parseBool(readKey(s, cs, QStringLiteral("syncVocab"), true), true);
+    cloudSync.syncGlossary = parseBool(readKey(s, cs, QStringLiteral("syncGlossary"), true), true);
+    cloudSync.syncHistoryIndex = parseBool(
+        readKey(s, cs, QStringLiteral("syncHistoryIndex"), true), true);
+    cloudSync.syncConfig = parseBool(readKey(s, cs, QStringLiteral("syncConfig"), false), false);
+    cloudSync.lastSyncAt = QDateTime::fromString(
+        str(cs, QStringLiteral("lastSyncAt"), QString()), Qt::ISODate);
+    cloudSync.lastSyncStatus = str(cs, QStringLiteral("lastSyncStatus"), QString());
 }
 
 bool AppSettings::sync(QString* error) const
@@ -320,9 +432,10 @@ bool AppSettings::sync(QString* error) const
         {QStringLiteral("General"), QStringLiteral("translator"), translator},
         {QStringLiteral("General"), QStringLiteral("targetLang"), targetLang},
         {QStringLiteral("General"), QStringLiteral("fallbackLang"), fallbackLang},
-        {QStringLiteral("General"), QStringLiteral("deeplKey"), deeplKey},
-        {QStringLiteral("General"), QStringLiteral("baiduAppId"), baiduAppId},
-        {QStringLiteral("General"), QStringLiteral("baiduKey"), baiduKey},
+        {QStringLiteral("General"), QStringLiteral("aiProtocol"), aiProtocol},
+        {QStringLiteral("General"), QStringLiteral("aiBaseUrl"), aiBaseUrl},
+        {QStringLiteral("General"), QStringLiteral("aiApiKey"), aiApiKey},
+        {QStringLiteral("General"), QStringLiteral("aiModel"), aiModel},
         {QStringLiteral("General"), QStringLiteral("localModelPath"), localModelPath},
         {QStringLiteral("General"), QStringLiteral("localThreads"), QString::number(localThreads)},
         {QStringLiteral("System"), QStringLiteral("language"), language},
@@ -334,6 +447,46 @@ bool AppSettings::sync(QString* error) const
         {QStringLiteral("Network"), QStringLiteral("proxyMode"), proxyMode},
         {QStringLiteral("Network"), QStringLiteral("proxyHost"), proxyHost},
         {QStringLiteral("Network"), QStringLiteral("proxyPort"), QString::number(proxyPort)},
+        {QStringLiteral("Capture"), QStringLiteral("captureDelaySec"),
+         QString::number(captureDelaySec)},
+        {QStringLiteral("Capture"), QStringLiteral("silentCapture"),
+         silentCapture ? QStringLiteral("true") : QStringLiteral("false")},
+        {QStringLiteral("Capture"), QStringLiteral("silentCaptureDir"), silentCaptureDir},
+        {QStringLiteral("Capture"), QStringLiteral("captureActionCopy"),
+         captureActionCopy ? QStringLiteral("true") : QStringLiteral("false")},
+        {QStringLiteral("Capture"), QStringLiteral("captureActionOcr"),
+         captureActionOcr ? QStringLiteral("true") : QStringLiteral("false")},
+        {QStringLiteral("Capture"), QStringLiteral("captureActionPin"),
+         captureActionPin ? QStringLiteral("true") : QStringLiteral("false")},
+        {QStringLiteral("Capture"), QStringLiteral("captureActionSave"),
+         captureActionSave ? QStringLiteral("true") : QStringLiteral("false")},
+        {QStringLiteral("Capture"), QStringLiteral("historyLimit"),
+         QString::number(historyLimit)},
+        {QStringLiteral("Capture"), QStringLiteral("glossaryEnabled"),
+         glossaryEnabled ? QStringLiteral("true") : QStringLiteral("false")},
+        {QStringLiteral("CloudSync"), QStringLiteral("enabled"),
+         cloudSync.enabled ? QStringLiteral("true") : QStringLiteral("false")},
+        {QStringLiteral("CloudSync"), QStringLiteral("serverUrl"), cloudSync.serverUrl},
+        {QStringLiteral("CloudSync"), QStringLiteral("username"), cloudSync.username},
+        {QStringLiteral("CloudSync"), QStringLiteral("password"), cloudSync.password},
+        {QStringLiteral("CloudSync"), QStringLiteral("remoteDir"), cloudSync.remoteDir},
+        {QStringLiteral("CloudSync"), QStringLiteral("autoSync"),
+         cloudSync.autoSync ? QStringLiteral("true") : QStringLiteral("false")},
+        {QStringLiteral("CloudSync"), QStringLiteral("autoSyncIntervalMin"),
+         QString::number(cloudSync.autoSyncIntervalMin)},
+        {QStringLiteral("CloudSync"), QStringLiteral("syncVocab"),
+         cloudSync.syncVocab ? QStringLiteral("true") : QStringLiteral("false")},
+        {QStringLiteral("CloudSync"), QStringLiteral("syncGlossary"),
+         cloudSync.syncGlossary ? QStringLiteral("true") : QStringLiteral("false")},
+        {QStringLiteral("CloudSync"), QStringLiteral("syncHistoryIndex"),
+         cloudSync.syncHistoryIndex ? QStringLiteral("true") : QStringLiteral("false")},
+        {QStringLiteral("CloudSync"), QStringLiteral("syncConfig"),
+         cloudSync.syncConfig ? QStringLiteral("true") : QStringLiteral("false")},
+        {QStringLiteral("CloudSync"), QStringLiteral("lastSyncAt"),
+         cloudSync.lastSyncAt.isValid()
+             ? cloudSync.lastSyncAt.toString(Qt::ISODate) : QString()},
+        {QStringLiteral("CloudSync"), QStringLiteral("lastSyncStatus"),
+         cloudSync.lastSyncStatus},
     };
 
     // 行保留式写入：保留注释/未知键，只替换已知键所在行；
@@ -394,7 +547,8 @@ bool AppSettings::sync(QString* error) const
     }
     // 补齐文件中缺失的键（按段追加到文末对应段；段不存在则新建）
     for (const QString& sec : {QStringLiteral("General"), QStringLiteral("System"),
-                               QStringLiteral("Network")}) {
+                               QStringLiteral("Network"), QStringLiteral("Capture"),
+                               QStringLiteral("CloudSync")}) {
         QStringList missing;
         for (const KeyValue& e : entries) {
             if (e.section == sec && !written.contains(sec + QLatin1Char('/') + e.key))
@@ -458,4 +612,12 @@ QString AppSettings::resolvedSaveDir() const
     }
     QDir().mkpath(d);
     return d;
+}
+
+QString AppSettings::resolvedSilentCaptureDir() const
+{
+    if (silentCaptureDir.trimmed().isEmpty())
+        return resolvedSaveDir();
+    QDir().mkpath(silentCaptureDir);
+    return silentCaptureDir;
 }

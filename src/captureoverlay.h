@@ -48,6 +48,15 @@ signals:
     // 截图工具栏的 OCR / 截图翻译：交给主控决定显示在桌面精灵小窗或独立结果面板
     void ocrRequested(const QImage& image, const QPoint& atGlobal);
     void translateRequested(const QImage& image, const QPoint& atGlobal);
+    // 贴图：交给主控创建 PinWindow 并接其 OCR/翻译信号（原位 atGlobal）
+    void pinRequested(const QImage& image, const QPoint& atGlobal);
+    // 长截图：选区（全局逻辑坐标）+ 所属屏幕，交给主控启动 LongCaptureSession
+    void longCaptureRequested(const QRect& selectionGlobal, QScreen* screen);
+    // 截图完成点（复制/保存/贴图/OCR/翻译任一动作成功后、finished 前发出）：
+    // image=含标注成品图（入历史/动作链），ocrImage=未标注选区图（动作链 OCR 用），
+    // source=copy/save/pin/ocr/translate，主控据此跳过动作链中已手动执行的同项。
+    void captureCompleted(const QImage& image, const QImage& ocrImage,
+                          const QString& source, const QPoint& atGlobal);
 
 protected:
     void paintEvent(QPaintEvent*) override;
@@ -64,6 +73,9 @@ private slots:
     void onPin();
     void onOcr();
     void onTranslate();
+    void onLongCapture();
+    void onQrDecode();
+    void onColorPick();
     void onCancel();
 
 private:

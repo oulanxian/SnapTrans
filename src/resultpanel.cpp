@@ -1,28 +1,38 @@
 #include "resultpanel.h"
 
+#include "glossary.h"
 #include "ocr.h"
+#include "ocrlayout.h"
 #include "translator.h"
+#include "vocabui.h"
 #include "uistyle.h"
 
 #include <QClipboard>
 #include <QComboBox>
 #include <QDateTime>
 #include <QDir>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QFont>
 #include <QFutureWatcher>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QMenu>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QSaveFile>
 #include <QScreen>
+#include <QStandardPaths>
 #include <QShortcut>
 #include <QSplitter>
 #include <QStyle>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QtConcurrent>
+
+#include <functional>
 
 namespace {
 
@@ -57,6 +67,146 @@ QString lineCharStats(const QString& t)
     if (t.isEmpty())
         return QStringLiteral("0 行 · 0 字");
     return QStringLiteral("%1 行 · %2 字").arg(t.count(QLatin1Char('\n')) + 1).arg(t.size());
+}
+
+// 带正确扩展名/过滤器的文本导出（UiStyle::exportText 写死 .txt，
+// Markdown/CSV 需自备）；返回保存路径，取消返回空串且 error 为空
+QString exportAs(QWidget* parent, const QString& content, const QString& suggestedName,
+                 const QString& filter, const QString& suffix, QString* error,
+                 bool utf8Bom = false)
+{
+    if (error)
+        error->clear();
+    QString dir = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+    if (dir.isEmpty())
+        dir = QDir::homePath();
+    QString path = QFileDialog::getSaveFileName(
+        parent, QStringLiteral("导出文件"), QDir(dir).filePath(suggestedName), filter);
+    if (path.isEmpty())
+        return {}; // 用户取消
+    if (QFileInfo(path).suffix().isEmpty())
+        path += suffix;
+    QSaveFile f(path);
+    if (!f.open(QIODevice::WriteOnly)) {
+        if (error)
+            *error = QStringLiteral("无法写入 %1").arg(QDir::toNativeSeparators(path));
+        return {};
+    }
+    QByteArray data = content.toUtf8();
+    if (utf8Bom) // Excel 打开中文 CSV 需要 BOM 才能正确识别 UTF-8
+        data.prepend("\xEF\xBB\xBF");
+    if (f.write(data) != data.size() || !f.commit()) {
+        if (error)
+            *error = QStringLiteral("写入失败：%1").arg(QDir::toNativeSeparators(path));
+        return {};
+    }
+    return path;
+}
+
+enum class ExportKind { Txt, Markdown, Coordinate, TableMarkdown, Csv };
+
+// 给导出按钮挂五种格式的菜单（每次展开时按当前数据重建启用状态）：
+// TXT 用编辑框当前文本；其余四种基于 OCR 识别框，无框数据时禁用并注明原因。
+void attachExportMenu(QPushButton* btn, QWidget* owner,
+                      std::function<QList<OcrLine>()> linesFn,
+                      std::function<QString()> txtFn,
+                      std::function<void(const QString&, bool)> statusFn)
+{
+    auto* menu = new QMenu(btn);
+    btn->setMenu(menu);
+    QObject::connect(menu, &QMenu::aboutToShow, menu,
+                     [menu, owner, linesFn, txtFn, statusFn] {
+        menu->clear();
+        const QList<OcrLine> lines = linesFn();
+        const bool hasBoxes = !lines.isEmpty();
+        const QString stamp = QDateTime::currentDateTime().toString(
+            QStringLiteral("yyyyMMdd_HHmmss"));
+        struct Item {
+            ExportKind kind;
+            QString label;
+            bool needsBoxes;
+        };
+        const Item items[] = {
+            {ExportKind::Txt, QStringLiteral("纯文本 TXT（编辑框当前文本）"), false},
+            {ExportKind::Markdown, QStringLiteral("Markdown 版式（按行/段落还原）"), true},
+            {ExportKind::Coordinate, QStringLiteral("带坐标文本（TSV：x/y/宽/高/文字）"), true},
+            {ExportKind::TableMarkdown, QStringLiteral("表格 Markdown（行列聚类）"), true},
+            {ExportKind::Csv, QStringLiteral("表格 CSV（Excel 可打开）"), true},
+        };
+        for (const Item& item : items) {
+            QAction* act = menu->addAction(item.label);
+            const bool enabled = item.needsBoxes ? hasBoxes
+                                                 : !txtFn().trimmed().isEmpty();
+            act->setEnabled(enabled);
+            if (!enabled && item.needsBoxes)
+                act->setToolTip(QStringLiteral(
+                    "无识别框数据：需先完成 OCR 且识别到文字"));
+            const ExportKind kind = item.kind;
+            QObject::connect(act, &QAction::triggered, owner,
+                             [owner, lines, txtFn, statusFn, stamp, kind] {
+                QString content, name, filter, suffix;
+                bool bom = false;
+                QString note;
+                switch (kind) {
+                case ExportKind::Txt:
+                    content = txtFn();
+                    name = QStringLiteral("OCR_%1.txt").arg(stamp);
+                    filter = QStringLiteral("文本文件 (*.txt);;所有文件 (*)");
+                    suffix = QStringLiteral(".txt");
+                    break;
+                case ExportKind::Markdown:
+                    content = OcrLayout::toMarkdown(lines);
+                    name = QStringLiteral("OCR_%1.md").arg(stamp);
+                    filter = QStringLiteral("Markdown (*.md);;所有文件 (*)");
+                    suffix = QStringLiteral(".md");
+                    break;
+                case ExportKind::Coordinate:
+                    content = OcrLayout::toCoordinateText(lines);
+                    name = QStringLiteral("OCR_%1_coords.txt").arg(stamp);
+                    filter = QStringLiteral("文本文件 (*.txt);;所有文件 (*)");
+                    suffix = QStringLiteral(".txt");
+                    break;
+                case ExportKind::TableMarkdown:
+                    content = OcrLayout::toMarkdownTable(lines);
+                    name = QStringLiteral("OCR_%1_table.md").arg(stamp);
+                    filter = QStringLiteral("Markdown (*.md);;所有文件 (*)");
+                    suffix = QStringLiteral(".md");
+                    if (!OcrLayout::looksLikeTable(lines))
+                        note = QStringLiteral(
+                            "（未检出明显表格结构，已按行列聚类导出）");
+                    break;
+                case ExportKind::Csv:
+                    content = OcrLayout::toCsv(lines);
+                    name = QStringLiteral("OCR_%1.csv").arg(stamp);
+                    filter = QStringLiteral("CSV (*.csv);;所有文件 (*)");
+                    suffix = QStringLiteral(".csv");
+                    bom = true;
+                    if (!OcrLayout::looksLikeTable(lines))
+                        note = QStringLiteral(
+                            "（未检出明显表格结构，已按行列聚类导出）");
+                    break;
+                }
+                if (content.trimmed().isEmpty()) {
+                    statusFn(QStringLiteral("没有可导出的内容"), true);
+                    return;
+                }
+                QString err;
+                const QString path = exportAs(owner, content, name, filter,
+                                              suffix, &err, bom);
+                if (!path.isEmpty())
+                    statusFn(QStringLiteral("已导出到：%1%2")
+                                 .arg(QDir::toNativeSeparators(path), note),
+                             false);
+                else if (!err.isEmpty())
+                    statusFn(QStringLiteral("导出失败：%1").arg(err), true);
+            });
+        }
+        menu->addSeparator();
+        QAction* hint = menu->addAction(
+            hasBoxes ? QStringLiteral("版式/表格导出基于识别框原文，不含手动编辑")
+                     : QStringLiteral("无识别框数据：版式/表格导出需先完成 OCR 且识别到文字"));
+        hint->setEnabled(false);
+    });
 }
 
 } // namespace
@@ -121,9 +271,11 @@ OcrResultPanel::OcrResultPanel(const QImage& image, const QPoint& atGlobal, QWid
     m_copyBtn = UiStyle::primaryButton(QStringLiteral("复制文字"), this);
     m_copyBtn->setToolTip(QStringLiteral("把识别结果复制到剪贴板"));
     m_copyBtn->setEnabled(false);
-    m_exportBtn = new QPushButton(QStringLiteral("导出 TXT…"), this);
-    m_exportBtn->setToolTip(QStringLiteral("把识别结果保存为 UTF-8 文本文件（Ctrl+S）"));
-    m_exportBtn->setEnabled(false);
+    m_exportBtn = new QPushButton(QStringLiteral("导出…"), this);
+    m_exportBtn->setToolTip(QStringLiteral(
+        "导出 TXT / Markdown 版式 / 带坐标文本 / 表格 Markdown / 表格 CSV"
+        "（Ctrl+S 直接导出 TXT）"));
+    // 按钮恒可用：无数据时菜单内逐项禁用并说明原因
     auto* closeBtn = UiStyle::ghostButton(QStringLiteral("关闭"), this);
     btnRow->addWidget(m_copyBtn);
     btnRow->addWidget(m_exportBtn);
@@ -139,15 +291,16 @@ OcrResultPanel::OcrResultPanel(const QImage& image, const QPoint& atGlobal, QWid
 
     // ---------------- 信号 ----------------
     connect(m_copyBtn, &QPushButton::clicked, this, &OcrResultPanel::copyText);
-    connect(m_exportBtn, &QPushButton::clicked, this, &OcrResultPanel::exportText);
+    attachExportMenu(m_exportBtn, this,
+                     [this] { return m_lines; },
+                     [this] { return m_text->toPlainText(); },
+                     [this](const QString& s, bool err) { setStatus(s, err); });
     connect(closeBtn, &QPushButton::clicked, this, &QWidget::close);
     connect(m_text, &QPlainTextEdit::textChanged, this, [this] {
         if (m_busy)
             m_userEdited = true; // 识别中手动编辑/清空，结果回来不覆盖
         const QString t = m_text->toPlainText();
-        const bool has = !t.trimmed().isEmpty();
-        m_copyBtn->setEnabled(has);
-        m_exportBtn->setEnabled(has);
+        m_copyBtn->setEnabled(!t.trimmed().isEmpty());
         m_count->setText(lineCharStats(t));
     });
     auto* scSave = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_S), this);
@@ -173,6 +326,7 @@ void OcrResultPanel::startOcr()
             setStatus(QStringLiteral("OCR 失败：%1").arg(r.error), true);
             return;
         }
+        m_lines = r.lines; // 版式/表格导出数据源（即使用户已编辑文本也保留）
         if (m_userEdited) {
             setStatus(QStringLiteral("识别完成，但你已编辑文本，未覆盖你的修改"));
             return;
@@ -344,9 +498,13 @@ TranslateResultPanel::TranslateResultPanel(const QImage& image, const AppSetting
     m_copyOrigBtn->setEnabled(false);
     m_copyTransBtn = new QPushButton(QStringLiteral("复制译文"), this);
     m_copyTransBtn->setEnabled(false);
+    m_exportBtn = new QPushButton(QStringLiteral("导出原文…"), this);
+    m_exportBtn->setToolTip(QStringLiteral(
+        "把识别原文导出为 TXT / Markdown 版式 / 带坐标文本 / 表格 Markdown / 表格 CSV"));
     auto* closeBtn = UiStyle::ghostButton(QStringLiteral("关闭"), this);
     btnRow->addWidget(m_copyOrigBtn);
     btnRow->addWidget(m_copyTransBtn);
+    btnRow->addWidget(m_exportBtn);
     btnRow->addStretch(1);
     btnRow->addWidget(closeBtn);
     root->addLayout(btnRow);
@@ -362,6 +520,10 @@ TranslateResultPanel::TranslateResultPanel(const QImage& image, const AppSetting
     connect(m_reBtn, &QPushButton::clicked, this, &TranslateResultPanel::retranslate);
     connect(m_copyOrigBtn, &QPushButton::clicked, this, &TranslateResultPanel::copyOriginal);
     connect(m_copyTransBtn, &QPushButton::clicked, this, &TranslateResultPanel::copyTranslated);
+    attachExportMenu(m_exportBtn, this,
+                     [this] { return m_lines; },
+                     [this] { return m_orig->toPlainText(); },
+                     [this](const QString& s, bool err) { setStatus(s, err); });
     connect(closeBtn, &QPushButton::clicked, this, &QWidget::close);
     m_debounce = new QTimer(this);
     m_debounce->setSingleShot(true);
@@ -404,9 +566,10 @@ TranslateResultPanel::TranslateResultPanel(const QImage& image, const AppSetting
         connect(sc, &QShortcut::activated, this, &TranslateResultPanel::retranslate);
     }
 
-    m_translator = new Translator(m_settings.translator, m_settings.deeplKey,
-                                  m_settings.baiduAppId, m_settings.baiduKey,
-                                  m_settings.localModelPath, m_settings.localThreads, this);
+    m_translator = new Translator(m_settings.translator, m_settings.aiProtocol,
+                                  m_settings.aiBaseUrl, m_settings.aiApiKey,
+                                  m_settings.aiModel, m_settings.localModelPath,
+                                  m_settings.localThreads, this);
     m_translator->setProxy(m_settings.proxyMode, m_settings.proxyHost, m_settings.proxyPort);
     connect(m_translator, &Translator::translated, this,
             [this](const QString& src, const QString& text) {
@@ -418,9 +581,11 @@ TranslateResultPanel::TranslateResultPanel(const QImage& image, const AppSetting
                     return;
                 }
                 setBusy(false);
-                m_trans->setPlainText(text);
-                m_dstCount->setText(QStringLiteral("%1 字").arg(text.size()));
-                m_copyTransBtn->setEnabled(!text.isEmpty());
+                const QString fixed = Glossary::fixTranslated(
+                    text, m_settings.glossaryEnabled);
+                m_trans->setPlainText(fixed);
+                m_dstCount->setText(QStringLiteral("%1 字").arg(fixed.size()));
+                m_copyTransBtn->setEnabled(!fixed.isEmpty());
                 QString dst = m_requestTarget; // 状态行用请求时目标语言
                 if (Translator::normalizeLang(src) == Translator::normalizeLang(dst))
                     dst = m_requestFallback;
@@ -428,7 +593,7 @@ TranslateResultPanel::TranslateResultPanel(const QImage& image, const AppSetting
                               .arg(Translator::langDisplayName(src),
                                    Translator::langDisplayName(dst),
                                    Translator::displayName(m_settings.translator))
-                              .arg(text.size()));
+                              .arg(fixed.size()));
                 if (m_pendingRetranslate) {
                     m_pendingRetranslate = false;
                     if (!m_orig->toPlainText().trimmed().isEmpty())
@@ -470,6 +635,7 @@ void TranslateResultPanel::startOcr()
             return;
         }
         m_ocrLang = r.lang;
+        m_lines = r.lines; // 版式/表格导出数据源
         m_settingText = true;
         m_orig->setPlainText(r.joined());
         m_settingText = false;
@@ -547,7 +713,9 @@ void TranslateResultPanel::retranslate()
     setBusy(true);
     setStatus(QStringLiteral("翻译中（引擎：%1）…")
                   .arg(Translator::displayName(m_settings.translator)));
-    m_translator->translate(text, m_ocrLang, target, m_settings.fallbackLang);
+    m_translator->translate(
+        text, m_ocrLang, target, m_settings.fallbackLang,
+        Glossary::hintForText(text, m_settings.glossaryEnabled));
 }
 
 void TranslateResultPanel::copyOriginal()
@@ -584,4 +752,15 @@ void TranslateResultPanel::keyPressEvent(QKeyEvent* e)
         return;
     }
     QWidget::keyPressEvent(e);
+}
+
+void OcrResultPanel::setVocabStore(VocabStore* store, const AppSettings* settings)
+{
+    installDictionaryLookup(m_text, settings, store);
+}
+
+void TranslateResultPanel::setVocabStore(VocabStore* store)
+{
+    installDictionaryLookup(m_orig, &m_settings, store);
+    installDictionaryLookup(m_trans, &m_settings, store);
 }

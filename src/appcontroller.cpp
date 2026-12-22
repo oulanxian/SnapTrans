@@ -1,7 +1,12 @@
 #include "appcontroller.h"
 
+#include "capturehistory.h"
 #include "captureoverlay.h"
+#include "cloudsync.h"
+#include "colorpicker.h"
 #include "desktopsprite.h"
+#include "glossary.h"
+#include "longcapture.h"
 #include "hotkeys.h"
 #include "ocr.h"
 #include "ocrtoolwindow.h"
@@ -10,25 +15,41 @@
 #include "settingsdialog.h"
 #include "systemoptions.h"
 #include "texttranslatedialog.h"
+#include "vocabstore.h"
+#include "vocabui.h"
 #include "uistyle.h"
 
 #include <QAction>
 #include <QApplication>
 #include <QClipboard>
 #include <QCursor>
+#include <QDateTime>
+#include <memory>
+#include <QDialog>
 #include <QDir>
+#include <QEvent>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QDesktopServices>
 #include <QGuiApplication>
 #include <QImage>
+#include <QKeyEvent>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QVBoxLayout>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QMimeData>
 #include <QNetworkProxyFactory>
 #include <QScreen>
 #include <QSignalBlocker>
 #include <QSystemTrayIcon>
+#include <QTimer>
 #include <QTranslator>
 #include <QUrl>
+#include <QWidget>
 
 AppController::AppController(QObject* parent)
     : QObject(parent)
@@ -100,6 +121,19 @@ QStringList AppController::registerHotkeys()
 void AppController::start()
 {
     m_settings.load();
+    // 数据层：截图历史 / 生词本 / 术语表 / 云同步引擎（全局各一份）
+    m_history = new CaptureHistory(this);
+    m_history->setLimit(m_settings.historyLimit);
+    m_vocab = new VocabStore(QString(), this);
+    QString vocabError;
+    const bool vocabOk = m_vocab->load(&vocabError);
+    m_glossary = new Glossary(this);
+    m_glossary->load();
+    m_syncEngine = new SyncEngine(this);
+    connect(m_syncEngine, &SyncEngine::autoSyncDue, this,
+            [this] { runCloudSync(m_settings.cloudSync); });
+    connect(m_vocab, &VocabStore::changed, this,
+            &AppController::updateVocabTrayLabel);
     OcrEngine::setModelVariant(m_settings.ocrModel);
     applyLanguage();
     applyProxy();
@@ -121,12 +155,31 @@ void AppController::start()
 
     // 桌面精灵：常驻右下角，点击展开小窗直接 OCR / 翻译
     m_sprite = new DesktopSprite(&m_settings);
+    m_sprite->setVocabStore(m_vocab);
     connect(m_sprite, &DesktopSprite::screenshotRequested, this, &AppController::snipRequested);
     connect(m_sprite, &DesktopSprite::ocrClipboardRequested, this, &AppController::ocrClipboardRequested);
     connect(m_sprite, &DesktopSprite::textWindowRequested, this, &AppController::textTranslateRequested);
     connect(m_sprite, &DesktopSprite::settingsRequested, this, &AppController::openSettings);
     connect(m_sprite, &DesktopSprite::hideRequested, this, [this] { setSpriteEnabled(false); });
     connect(m_sprite, &DesktopSprite::quitRequested, this, &AppController::quitApp);
+    // 快捷动作轮盘：capture/ocr/translate/settings 接现有入口；
+    // history 先发 historyRequested 占位信号由集成方接历史窗口，
+    // 无人连接时回退打开精灵小窗（内含历史列表）。
+    connect(m_sprite, &DesktopSprite::actionRequested, this,
+            [this](const QString& action) {
+                if (action == QLatin1String("capture"))
+                    snipRequested();
+                else if (action == QLatin1String("ocr"))
+                    ocrClipboardRequested();
+                else if (action == QLatin1String("translate"))
+                    textTranslateRequested();
+                else if (action == QLatin1String("settings"))
+                    openSettings();
+                else if (action == QLatin1String("history")) {
+                    emit historyRequested();
+                    openHistory();
+                }
+            });
 
     m_tray = new QSystemTrayIcon(UiStyle::appIcon(), this);
     m_tray->setToolTip(QStringLiteral("SnapTrans · 截图 / OCR / 翻译"));
@@ -134,6 +187,9 @@ void AppController::start()
     auto* menu = new QMenu;
     m_snipAction = menu->addAction(UiStyle::lineIcon(QStringLiteral("camera")), QString(),
                                    this, &AppController::snipRequested);
+    menu->addAction(UiStyle::lineIcon(QStringLiteral("save")),
+                    QStringLiteral("静默截图（全屏存文件）"),
+                    this, &AppController::silentCaptureRequested);
     m_textAction = menu->addAction(UiStyle::lineIcon(QStringLiteral("text")), QString(),
                                    this, &AppController::textTranslateRequested);
     m_ocrAction = menu->addAction(UiStyle::lineIcon(QStringLiteral("scan")), QString(),
@@ -141,6 +197,18 @@ void AppController::start()
     m_pinAction = menu->addAction(UiStyle::lineIcon(QStringLiteral("pin")), QString(),
                                   this, &AppController::pinClipboardRequested);
     updateTrayHotkeyLabels(failed);
+    menu->addSeparator();
+    menu->addAction(UiStyle::lineIcon(QStringLiteral("history")),
+                    QStringLiteral("截图历史"), this, &AppController::openHistory);
+    m_vocabAction = menu->addAction(UiStyle::lineIcon(QStringLiteral("book")),
+                                    QString(), this, [this] { openVocab(false); });
+    updateVocabTrayLabel();
+    menu->addAction(UiStyle::lineIcon(QStringLiteral("dropper")),
+                    QStringLiteral("取色"), this, &AppController::colorPickRequested);
+    m_syncAction = menu->addAction(UiStyle::lineIcon(QStringLiteral("sync")),
+                                   QStringLiteral("立即同步（WebDAV）"), this,
+                                   &AppController::syncNowRequested);
+    menu->addSeparator();
     m_spriteAction = menu->addAction(QStringLiteral("显示桌面精灵"));
     m_spriteAction->setCheckable(true);
     m_spriteAction->setChecked(m_settings.desktopSprite);
@@ -160,6 +228,8 @@ void AppController::start()
     menu->addAction(UiStyle::lineIcon(QStringLiteral("refresh")),
                     QStringLiteral("重载配置"), this, &AppController::reloadSettings);
     menu->addSeparator();
+    menu->addAction(QStringLiteral("隐藏全部贴图"), this, [] { PinWindow::hideAll(); });
+    menu->addAction(QStringLiteral("显示全部贴图"), this, [] { PinWindow::showAll(); });
     menu->addAction(QStringLiteral("取消所有贴图穿透"), this, &AppController::disablePenetration);
     menu->addAction(QStringLiteral("关闭所有贴图"), this, &AppController::closeAllPins);
     menu->addSeparator();
@@ -177,6 +247,10 @@ void AppController::start()
 
     if (m_settings.desktopSprite)
         m_sprite->showSprite();
+    refreshAutoSync();
+    if (!vocabOk)
+        m_tray->showMessage(QStringLiteral("SnapTrans 生词本"), vocabError,
+                            QSystemTrayIcon::Warning, 8000);
 
     if (!failed.isEmpty() || !autoStartError.isEmpty()) {
         QStringList problems;
@@ -201,6 +275,299 @@ void AppController::start()
 
 void AppController::snipRequested()
 {
+    // 静默开关开启时截图入口直接全屏存文件；否则框选。延时设置对两者都生效。
+    beginCapture(m_settings.silentCapture);
+}
+
+void AppController::silentCaptureRequested()
+{
+    beginCapture(true);
+}
+
+void AppController::beginCapture(bool silent)
+{
+    if (m_overlay || m_countdown)
+        return; // 已有截图/倒计时进行中
+    if (m_settings.captureDelaySec > 0)
+        startCountdown(silent);
+    else if (silent)
+        silentCaptureNow();
+    else
+        startSnipOverlay();
+}
+
+// 延时截图倒计时浮层：屏幕中央蓝青药丸显示剩余秒数，Esc 或点击浮层取消。
+void AppController::startCountdown(bool silent)
+{
+    QScreen* screen = QGuiApplication::screenAt(QCursor::pos());
+    if (!screen)
+        screen = QGuiApplication::primaryScreen();
+    if (!screen)
+        return;
+    m_countdownSilent = silent;
+    m_countdownLeft = m_settings.captureDelaySec;
+
+    auto* w = new QWidget(nullptr, Qt::Tool | Qt::FramelessWindowHint
+                                       | Qt::WindowStaysOnTopHint);
+    w->setAttribute(Qt::WA_TranslucentBackground);
+    w->setAttribute(Qt::WA_DeleteOnClose);
+    w->setFixedSize(300, 92);
+    m_countdownLabel = new QLabel(w);
+    m_countdownLabel->setGeometry(0, 0, 300, 92);
+    m_countdownLabel->setAlignment(Qt::AlignCenter);
+    m_countdownLabel->setStyleSheet(QStringLiteral(
+        "QLabel { background: qlineargradient(x1:0, y1:0, x2:1, y2:1,"
+        "  stop:0 #2E9FC9, stop:1 #3EC6D8); color:#FFFFFF; border-radius:46px;"
+        "  font-size:20px; font-weight:600; }"));
+    const QRect avail = screen->availableGeometry();
+    w->move(avail.center() - QPoint(w->width() / 2, w->height() / 2));
+    w->installEventFilter(this);
+    m_countdown = w;
+
+    auto updateLabel = [this] {
+        if (m_countdownLabel)
+            m_countdownLabel->setText(
+                QStringLiteral("%1 秒后%2\nEsc 取消")
+                    .arg(m_countdownLeft)
+                    .arg(m_countdownSilent ? QStringLiteral("静默截图")
+                                           : QStringLiteral("截图")));
+    };
+    updateLabel();
+    w->show();
+    w->raise();
+    w->activateWindow();
+    w->setFocus(Qt::OtherFocusReason);
+
+    if (!m_countdownTimer) {
+        m_countdownTimer = new QTimer(this);
+        m_countdownTimer->setInterval(1000);
+        connect(m_countdownTimer, &QTimer::timeout, this, [this] {
+            if (--m_countdownLeft <= 0) {
+                finishCountdown();
+            } else if (m_countdownLabel) {
+                m_countdownLabel->setText(
+                    QStringLiteral("%1 秒后%2\nEsc 取消")
+                        .arg(m_countdownLeft)
+                        .arg(m_countdownSilent ? QStringLiteral("静默截图")
+                                               : QStringLiteral("截图")));
+            }
+        });
+    }
+    m_countdownTimer->start();
+}
+
+void AppController::cancelCountdown()
+{
+    if (m_countdownTimer)
+        m_countdownTimer->stop();
+    if (m_countdown) {
+        m_countdown->close(); // WA_DeleteOnClose
+        m_countdown = nullptr;
+        m_countdownLabel = nullptr;
+    }
+    if (m_tray)
+        m_tray->showMessage(QStringLiteral("SnapTrans"),
+                            QStringLiteral("已取消延时截图。"),
+                            QSystemTrayIcon::Information, 2000);
+}
+
+void AppController::finishCountdown()
+{
+    const bool silent = m_countdownSilent;
+    if (m_countdownTimer)
+        m_countdownTimer->stop();
+    if (m_countdown) {
+        m_countdown->hide(); // 先隐藏浮层，避免被截进画面
+        m_countdown->close();
+        m_countdown = nullptr;
+        m_countdownLabel = nullptr;
+    }
+    // 等浮层真正从屏幕消失再触发（静默全屏尤其不能带浮层）
+    QTimer::singleShot(80, this, [this, silent] {
+        if (silent)
+            silentCaptureNow();
+        else
+            startSnipOverlay();
+    });
+}
+
+bool AppController::eventFilter(QObject* watched, QEvent* event)
+{
+    if (m_countdown && watched == m_countdown.data()) {
+        if (event->type() == QEvent::KeyPress
+            && static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
+            cancelCountdown();
+            return true;
+        }
+        if (event->type() == QEvent::MouseButtonPress) {
+            cancelCountdown();
+            return true;
+        }
+    }
+    return QObject::eventFilter(watched, event);
+}
+
+QString AppController::saveCaptureImage(const QImage& image, const QString& dir,
+                                        QString* error)
+{
+    if (error)
+        error->clear();
+    if (image.isNull()) {
+        if (error)
+            *error = QStringLiteral("图像为空");
+        return QString();
+    }
+    if (!QDir().mkpath(dir)) {
+        if (error)
+            *error = QStringLiteral("无法创建目录：%1")
+                         .arg(QDir::toNativeSeparators(dir));
+        return QString();
+    }
+    const QString path = dir + QStringLiteral("/Snap_%1.png")
+                                   .arg(QDateTime::currentDateTime().toString(
+                                       QStringLiteral("yyyyMMdd_HHmmss_zzz")));
+    if (!image.save(path, "PNG")) {
+        if (error)
+            *error = QStringLiteral("写入失败：%1")
+                         .arg(QDir::toNativeSeparators(path));
+        return QString();
+    }
+    return path;
+}
+
+void AppController::applyCaptureActions(const QImage& image)
+{
+    applyCaptureActionsImpl(image, image, QCursor::pos(), QString());
+}
+
+void AppController::onCaptureCompleted(const QImage& image, const QImage& ocrImage,
+                                       const QString& source, const QPoint& at)
+{
+    if (image.isNull())
+        return;
+    if (m_history)
+        m_history->add(image, source);
+    applyCaptureActionsImpl(image, ocrImage, at, source);
+}
+
+void AppController::handleOcrImage(const QImage& image, const QPoint& at)
+{
+    if (m_sprite && m_settings.desktopSprite) {
+        m_sprite->recognizeImage(image, false);
+    } else {
+        auto* panel = new OcrResultPanel(image, at);
+        panel->setVocabStore(m_vocab, &m_settings);
+        panel->show();
+        panel->raise();
+    }
+}
+
+void AppController::handleTranslateImage(const QImage& image, const QPoint& at)
+{
+    if (m_sprite && m_settings.desktopSprite) {
+        m_sprite->recognizeImage(image, true);
+    } else {
+        auto* panel = new TranslateResultPanel(image, &m_settings, at);
+        panel->setVocabStore(m_vocab);
+        panel->show();
+        panel->raise();
+    }
+}
+
+PinWindow* AppController::pinAndWire(const QImage& image, const QPoint& at)
+{
+    PinWindow* pin = PinWindow::pinImage(image, at);
+    if (pin) {
+        connect(pin, &PinWindow::ocrRequested, this,
+                [this](const QImage& img) { handleOcrImage(img, QCursor::pos()); });
+        connect(pin, &PinWindow::translateRequested, this,
+                [this](const QImage& img) { handleTranslateImage(img, QCursor::pos()); });
+    }
+    return pin;
+}
+
+void AppController::applyCaptureActionsImpl(const QImage& image, const QImage& ocrImage,
+                                            const QPoint& at, const QString& source)
+{
+    if (image.isNull())
+        return;
+    // source 是用户已手动执行的动作，动作链跳过同项，避免重复贴图/OCR/存文件
+    if (m_settings.captureActionCopy && source != QLatin1String("copy")) {
+        if (QClipboard* cb = QGuiApplication::clipboard())
+            cb->setImage(image);
+    }
+    if (m_settings.captureActionSave && source != QLatin1String("save")
+        && source != QLatin1String("silent")) {
+        QString error;
+        const QString path = saveCaptureImage(image, m_settings.resolvedSaveDir(), &error);
+        if (m_tray)
+            m_tray->showMessage(
+                QStringLiteral("SnapTrans"),
+                path.isEmpty() ? QStringLiteral("截图存文件失败：%1").arg(error)
+                               : QStringLiteral("截图已保存：%1")
+                                     .arg(QDir::toNativeSeparators(path)),
+                path.isEmpty() ? QSystemTrayIcon::Warning
+                               : QSystemTrayIcon::Information,
+                3500);
+    }
+    if (m_settings.captureActionPin && source != QLatin1String("pin"))
+        pinAndWire(image, at);
+    if (m_settings.captureActionOcr && source != QLatin1String("ocr")
+        && source != QLatin1String("translate"))
+        handleOcrImage(ocrImage.isNull() ? image : ocrImage, at);
+}
+
+// 静默截图：截取鼠标所在屏幕全屏存文件（隐藏精灵避免入镜），托盘提示保存位置，
+// 随后执行动作链的复制/OCR/贴图（存文件已做，跳过避免重复）。
+void AppController::silentCaptureNow()
+{
+    if (m_overlay)
+        return;
+    QScreen* screen = QGuiApplication::screenAt(QCursor::pos());
+    if (!screen)
+        screen = QGuiApplication::primaryScreen();
+    if (!screen)
+        return;
+    const QPoint at = QCursor::pos();
+    const bool spriteWasVisible = m_sprite && m_sprite->isVisible();
+    if (spriteWasVisible)
+        m_sprite->hide();
+    // 等精灵从屏幕消失再抓屏，抓完恢复显示
+    const QPointer<QScreen> screenPtr = screen;
+    QTimer::singleShot(80, this, [this, screenPtr, at, spriteWasVisible] {
+        const QImage image = screenPtr ? screenPtr->grabWindow(0).toImage() : QImage();
+        if (spriteWasVisible && m_sprite && m_settings.desktopSprite)
+            m_sprite->showSprite();
+        if (image.isNull()) {
+            if (m_tray)
+                m_tray->showMessage(QStringLiteral("SnapTrans"),
+                                    QStringLiteral("静默截图失败：无法抓取屏幕画面"
+                                                   "（请检查系统屏幕录制权限）。"),
+                                    QSystemTrayIcon::Warning, 5000);
+            return;
+        }
+        QString error;
+        const QString path = saveCaptureImage(
+            image, m_settings.resolvedSilentCaptureDir(), &error);
+        if (m_tray)
+            m_tray->showMessage(
+                QStringLiteral("SnapTrans"),
+                path.isEmpty() ? QStringLiteral("静默截图存文件失败：%1").arg(error)
+                               : QStringLiteral("静默截图已保存：%1")
+                                     .arg(QDir::toNativeSeparators(path)),
+                path.isEmpty() ? QSystemTrayIcon::Warning
+                               : QSystemTrayIcon::Information,
+                3500);
+        if (!path.isEmpty()) {
+            if (m_history)
+                m_history->add(image, QStringLiteral("silent"));
+            applyCaptureActionsImpl(image, image, at, QStringLiteral("silent"));
+        }
+    });
+}
+
+void AppController::startSnipOverlay()
+{
     if (m_overlay)
         return; // 已有截图进行中
     QScreen* screen = QGuiApplication::screenAt(QCursor::pos());
@@ -213,25 +580,15 @@ void AppController::snipRequested()
         m_overlay = nullptr; // 对象在 finish() 中已 deleteLater
     });
     connect(m_overlay, &CaptureOverlay::ocrRequested, this,
-            [this](const QImage& img, const QPoint& at) {
-                if (m_sprite && m_settings.desktopSprite) {
-                    m_sprite->recognizeImage(img, false);
-                } else {
-                    auto* panel = new OcrResultPanel(img, at);
-                    panel->show();
-                    panel->raise();
-                }
-            });
+            &AppController::handleOcrImage);
     connect(m_overlay, &CaptureOverlay::translateRequested, this,
-            [this](const QImage& img, const QPoint& at) {
-                if (m_sprite && m_settings.desktopSprite) {
-                    m_sprite->recognizeImage(img, true);
-                } else {
-                    auto* panel = new TranslateResultPanel(img, &m_settings, at);
-                    panel->show();
-                    panel->raise();
-                }
-            });
+            &AppController::handleTranslateImage);
+    connect(m_overlay, &CaptureOverlay::pinRequested, this,
+            [this](const QImage& img, const QPoint& at) { pinAndWire(img, at); });
+    connect(m_overlay, &CaptureOverlay::captureCompleted, this,
+            &AppController::onCaptureCompleted);
+    connect(m_overlay, &CaptureOverlay::longCaptureRequested, this,
+            &AppController::startLongCapture);
 }
 
 void AppController::pinClipboardRequested()
@@ -266,7 +623,7 @@ void AppController::pinClipboardRequested()
                                 QSystemTrayIcon::Information, 3000);
         return;
     }
-    PinWindow::pinImage(img, QCursor::pos());
+    pinAndWire(img, QCursor::pos());
 }
 
 // ---------------------------------------------------------------- 文字翻译 / OCR 提取
@@ -276,7 +633,9 @@ void AppController::showTextDialog()
     if (!m_textDlg) {
         m_textDlg = new TextTranslateDialog(&m_settings);
         m_textDlg->setAttribute(Qt::WA_DeleteOnClose);
+        m_textDlg->setVocabStore(m_vocab);
     }
+    m_textDlg->reloadGlossary();
     if (m_textDlg->isMinimized())
         m_textDlg->showNormal();
     m_textDlg->show();
@@ -299,6 +658,7 @@ void AppController::showOcrDialog()
     if (!m_ocrDlg) {
         m_ocrDlg = new OcrToolWindow();
         m_ocrDlg->setAttribute(Qt::WA_DeleteOnClose);
+        m_ocrDlg->setVocabStore(m_vocab, &m_settings);
     }
     if (m_ocrDlg->isMinimized())
         m_ocrDlg->showNormal();
@@ -345,7 +705,16 @@ void AppController::setSpriteEnabled(bool on)
 
 void AppController::reloadSettings()
 {
+    applyReload(false);
+}
+
+void AppController::applyReload(bool silent)
+{
+    const QString prevAutoStart = m_settings.autoStart;
     m_settings.load();
+    if (m_history)
+        m_history->setLimit(m_settings.historyLimit);
+    refreshAutoSync();
     OcrEngine::setModelVariant(m_settings.ocrModel);
     if (m_ocrDlg)
         m_ocrDlg->refreshModelInfo();
@@ -365,9 +734,13 @@ void AppController::reloadSettings()
     applyLanguage();
     applyProxy();
     // 用户主动重载/保存：允许提权完成自启变更，结果汇总提示，不再静默报成功。
-    const QString autoStartError = SystemOptions::applyAutoStart(
-        m_settings.autoStart, QCoreApplication::applicationFilePath(),
-        /*allowElevation=*/true);
+    // 自动保存高频触发时自启值未变则跳过，避免反复提权检查。
+    const QString autoStartError =
+        (silent && m_settings.autoStart == prevAutoStart)
+            ? QString()
+            : SystemOptions::applyAutoStart(
+                  m_settings.autoStart, QCoreApplication::applicationFilePath(),
+                  /*allowElevation=*/true);
     const QStringList failed = registerHotkeys();
     updateTrayHotkeyLabels(failed);
     if (m_tray) {
@@ -377,10 +750,11 @@ void AppController::reloadSettings()
                             .arg(failed.join(QStringLiteral("”、“")));
         if (!autoStartError.isEmpty())
             problems << QStringLiteral("开机自启动：%1").arg(autoStartError);
-        if (problems.isEmpty())
-            m_tray->showMessage(QStringLiteral("SnapTrans"), QStringLiteral("配置已重载。"),
-                                QSystemTrayIcon::Information, 2000);
-        else
+        if (problems.isEmpty()) {
+            if (!silent)
+                m_tray->showMessage(QStringLiteral("SnapTrans"), QStringLiteral("配置已重载。"),
+                                    QSystemTrayIcon::Information, 2000);
+        } else
             m_tray->showMessage(QStringLiteral("SnapTrans"),
                                 problems.join(QStringLiteral("\n")),
                                 QSystemTrayIcon::Warning, 6000);
@@ -405,9 +779,14 @@ void AppController::openSettings()
                     updateTrayHotkeyLabels(registerHotkeys());
                 }
             });
+    // 自动保存：每次落盘静默重载立即生效；关窗再全量重载兜底。
+    connect(m_settingsDlg, &SettingsDialog::settingsChanged, this,
+            [this] { applyReload(true); });
+    connect(m_settingsDlg, &SettingsDialog::cloudSyncRequested, this,
+            &AppController::runCloudSync);
     connect(m_settingsDlg, &SettingsDialog::finished, this, [this](int result) {
         if (result == QDialog::Accepted)
-            reloadSettings();
+            applyReload(true);
         m_settingsDlg = nullptr;
     });
     m_settingsDlg->show();
@@ -471,6 +850,323 @@ void AppController::disablePenetration()
 void AppController::closeAllPins()
 {
     PinWindow::closeAll();
+}
+
+
+// ---------------------------------------------------------------- 历史 / 生词 / 取色
+
+void AppController::openHistory()
+{
+    if (!m_historyWin) {
+        auto* win = new QWidget(nullptr);
+        win->setAttribute(Qt::WA_DeleteOnClose);
+        win->setProperty("appWindow", true);
+        win->setWindowTitle(QStringLiteral("SnapTrans · 截图历史"));
+        win->resize(760, 560);
+        auto* lay = new QVBoxLayout(win);
+        lay->setContentsMargins(12, 10, 12, 12);
+        auto* panel = new HistoryPanel(m_history, win);
+        lay->addWidget(panel);
+        connect(panel, &HistoryPanel::ocrRequested, this,
+                [this](const QImage& img) { handleOcrImage(img, QCursor::pos()); });
+        connect(panel, &HistoryPanel::translateRequested, this,
+                [this](const QImage& img) { handleTranslateImage(img, QCursor::pos()); });
+        m_historyWin = win;
+    }
+    m_historyWin->show();
+    m_historyWin->raise();
+    m_historyWin->activateWindow();
+}
+
+void AppController::openVocab(bool startReview)
+{
+    if (!m_vocabWin) {
+        auto* win = new QWidget(nullptr);
+        win->setAttribute(Qt::WA_DeleteOnClose);
+        win->setProperty("appWindow", true);
+        win->setWindowTitle(QStringLiteral("SnapTrans · 生词本"));
+        win->resize(760, 600);
+        auto* lay = new QVBoxLayout(win);
+        lay->setContentsMargins(12, 10, 12, 12);
+        m_vocabPanel = new VocabPanel(m_vocab, &m_settings, win);
+        lay->addWidget(m_vocabPanel);
+        connect(m_vocabPanel, &VocabPanel::wordActivated, this,
+                [this](const QString& word) {
+                    showDictionaryPopup(word, QString(), &m_settings, m_vocab,
+                                        QCursor::pos());
+                });
+        connect(win, &QObject::destroyed, this, [this] { m_vocabPanel = nullptr; });
+        m_vocabWin = win;
+    }
+    m_vocabWin->show();
+    m_vocabWin->raise();
+    m_vocabWin->activateWindow();
+    if (startReview && m_vocabPanel)
+        m_vocabPanel->startReview();
+}
+
+void AppController::updateVocabTrayLabel()
+{
+    if (!m_vocabAction)
+        return;
+    const int due = m_vocab ? m_vocab->dueCount() : 0;
+    m_vocabAction->setText(due > 0
+                               ? QStringLiteral("生词本（待复习 %1）").arg(due)
+                               : QStringLiteral("生词本"));
+}
+
+void AppController::colorPickRequested()
+{
+    QScreen* screen = QGuiApplication::screenAt(QCursor::pos());
+    if (!screen)
+        screen = QGuiApplication::primaryScreen();
+    if (!screen)
+        return;
+    const bool spriteWasVisible = m_sprite && m_sprite->isVisible();
+    if (spriteWasVisible)
+        m_sprite->hide();
+    const QPointer<QScreen> screenPtr = screen;
+    QTimer::singleShot(80, this, [this, screenPtr, spriteWasVisible] {
+        const QImage shot = screenPtr ? screenPtr->grabWindow(0).toImage() : QImage();
+        if (spriteWasVisible && m_sprite && m_settings.desktopSprite)
+            m_sprite->showSprite();
+        if (shot.isNull()) {
+            if (m_tray)
+                m_tray->showMessage(QStringLiteral("SnapTrans 取色"),
+                                    QStringLiteral("无法抓取屏幕画面"
+                                                   "（请检查系统屏幕录制权限）。"),
+                                    QSystemTrayIcon::Warning, 5000);
+            return;
+        }
+        auto* picker = new ColorPickerOverlay(shot, screenPtr);
+        connect(picker, &ColorPickerOverlay::picked, this, [this](const QColor& c) {
+            if (m_tray)
+                m_tray->showMessage(
+                    QStringLiteral("SnapTrans 取色"),
+                    QStringLiteral("已复制 %1 到剪贴板").arg(c.name().toUpper()),
+                    QSystemTrayIcon::Information, 2500);
+        });
+    });
+}
+
+// ---------------------------------------------------------------- 长截图
+
+void AppController::startLongCapture(const QRect& selectionGlobal, QScreen* screen)
+{
+    if (m_longSession)
+        return;
+    auto* session = new LongCaptureSession(selectionGlobal, screen);
+    m_longSession = session;
+    const QPoint at = selectionGlobal.topLeft();
+    connect(session, &LongCaptureSession::finished, this,
+            [this, at](const QImage& image) { showLongCaptureResult(image, at); });
+    connect(session, &LongCaptureSession::cancelled, this, [this] {
+        if (m_tray)
+            m_tray->showMessage(QStringLiteral("SnapTrans 长截图"),
+                                QStringLiteral("已取消长截图。"),
+                                QSystemTrayIcon::Information, 2000);
+    });
+}
+
+void AppController::showLongCaptureResult(const QImage& image, const QPoint& at)
+{
+    if (image.isNull())
+        return;
+    auto* dlg = new QDialog(nullptr);
+    dlg->setAttribute(Qt::WA_DeleteOnClose);
+    dlg->setProperty("appWindow", true);
+    dlg->setWindowTitle(QStringLiteral("SnapTrans · 长截图完成"));
+    dlg->resize(560, 640);
+    auto* lay = new QVBoxLayout(dlg);
+    lay->setContentsMargins(14, 12, 14, 12);
+    lay->setSpacing(8);
+    lay->addWidget(UiStyle::title(QStringLiteral("长截图完成"), dlg));
+    lay->addWidget(UiStyle::subtitle(
+        QStringLiteral("长图 %1 × %2 像素。选择去向，或直接关闭（仍会入历史并执行动作链）。")
+            .arg(image.width()).arg(image.height()),
+        dlg));
+    auto* scroll = new QScrollArea(dlg);
+    scroll->setWidgetResizable(true);
+    auto* preview = new QLabel(scroll);
+    preview->setAlignment(Qt::AlignTop | Qt::AlignHCenter);
+    const int previewW = qMin(520, image.width());
+    preview->setPixmap(QPixmap::fromImage(image).scaledToWidth(
+        previewW, Qt::SmoothTransformation));
+    scroll->setWidget(preview);
+    lay->addWidget(scroll, 1);
+
+    auto* row = new QHBoxLayout;
+    row->setSpacing(8);
+    auto* copyBtn = UiStyle::primaryButton(QStringLiteral("复制"), dlg);
+    auto* saveBtn = UiStyle::ghostButton(QStringLiteral("保存…"), dlg);
+    auto* pinBtn = UiStyle::ghostButton(QStringLiteral("贴图"), dlg);
+    auto* ocrBtn = UiStyle::ghostButton(QStringLiteral("OCR"), dlg);
+    auto* transBtn = UiStyle::ghostButton(QStringLiteral("翻译"), dlg);
+    auto* closeBtn = UiStyle::ghostButton(QStringLiteral("关闭"), dlg);
+    for (QPushButton* b : {copyBtn, saveBtn, pinBtn, ocrBtn, transBtn})
+        row->addWidget(b);
+    row->addStretch(1);
+    row->addWidget(closeBtn);
+    lay->addLayout(row);
+
+    // chosen 记录用户手动执行的动作，关窗后入历史+动作链并跳过同项
+    auto chosen = std::make_shared<QString>(QStringLiteral("long"));
+    connect(copyBtn, &QPushButton::clicked, dlg, [this, dlg, image, chosen] {
+        if (QClipboard* cb = QGuiApplication::clipboard())
+            cb->setImage(image);
+        *chosen = QStringLiteral("copy");
+        dlg->accept();
+    });
+    connect(saveBtn, &QPushButton::clicked, dlg, [this, dlg, image, chosen] {
+        const QString defName = QStringLiteral("LongSnap_%1.png")
+                                    .arg(QDateTime::currentDateTime().toString(
+                                        QStringLiteral("yyyyMMdd_HHmmss")));
+        const QString path = QFileDialog::getSaveFileName(
+            dlg, QStringLiteral("保存长截图"),
+            m_settings.resolvedSaveDir() + QLatin1Char('/') + defName,
+            QStringLiteral("PNG (*.png);;JPEG (*.jpg *.jpeg)"));
+        if (path.isEmpty())
+            return;
+        if (!image.save(path)) {
+            if (m_tray)
+                m_tray->showMessage(QStringLiteral("SnapTrans 长截图"),
+                                    QStringLiteral("保存失败：%1")
+                                        .arg(QDir::toNativeSeparators(path)),
+                                    QSystemTrayIcon::Warning, 5000);
+            return;
+        }
+        *chosen = QStringLiteral("save");
+        dlg->accept();
+    });
+    connect(pinBtn, &QPushButton::clicked, dlg, [this, dlg, image, at, chosen] {
+        pinAndWire(image, at);
+        *chosen = QStringLiteral("pin");
+        dlg->accept();
+    });
+    connect(ocrBtn, &QPushButton::clicked, dlg, [this, dlg, image, at, chosen] {
+        handleOcrImage(image, at);
+        *chosen = QStringLiteral("ocr");
+        dlg->accept();
+    });
+    connect(transBtn, &QPushButton::clicked, dlg, [this, dlg, image, at, chosen] {
+        handleTranslateImage(image, at);
+        *chosen = QStringLiteral("translate");
+        dlg->accept();
+    });
+    connect(closeBtn, &QPushButton::clicked, dlg, &QDialog::accept);
+    connect(dlg, &QDialog::finished, this, [this, image, at, chosen](int) {
+        onCaptureCompleted(image, image, *chosen, at);
+    });
+    dlg->show();
+    dlg->raise();
+    dlg->activateWindow();
+}
+
+// ---------------------------------------------------------------- 云同步
+
+QString AppController::dataDir() const
+{
+    return QFileInfo(VocabStore::defaultFilePath()).absolutePath();
+}
+
+void AppController::refreshAutoSync()
+{
+    if (!m_syncEngine)
+        return;
+    if (m_settings.cloudSync.enabled && m_settings.cloudSync.autoSync)
+        m_syncEngine->startAutoSync(m_settings.cloudSync.autoSyncIntervalMin);
+    else
+        m_syncEngine->stopAutoSync();
+    if (m_syncAction)
+        m_syncAction->setEnabled(m_settings.cloudSync.enabled);
+}
+
+void AppController::syncNowRequested()
+{
+    if (!m_settings.cloudSync.enabled) {
+        if (m_tray)
+            m_tray->showMessage(
+                QStringLiteral("SnapTrans 云同步"),
+                QStringLiteral("云同步未启用，请先在「设置 → 云同步」填写 WebDAV 并启用。"),
+                QSystemTrayIcon::Information, 4000);
+        openSettings();
+        if (m_settingsDlg)
+            m_settingsDlg->showCloudSyncPage();
+        return;
+    }
+    runCloudSync(m_settings.cloudSync);
+}
+
+void AppController::runCloudSync(const CloudSyncSettings& settings)
+{
+    if (!m_syncEngine)
+        return;
+    if (m_syncEngine->isRunning()) {
+        if (m_settingsDlg)
+            m_settingsDlg->setCloudSyncStatus(m_settings.cloudSync.lastSyncAt,
+                                              QStringLiteral("同步正在进行中…"), true);
+        return;
+    }
+    if (m_settingsDlg)
+        m_settingsDlg->setCloudSyncStatus(QDateTime(), QString(), true);
+    if (m_syncAction)
+        m_syncAction->setEnabled(false);
+
+    const bool configSynced = settings.syncConfig;
+    // finished 只连一次：用单次连接，跑完自动断开
+    auto conn = std::make_shared<QMetaObject::Connection>();
+    *conn = connect(m_syncEngine, &SyncEngine::finished, this,
+                    [this, conn, configSynced](const SyncReport& report) {
+                        disconnect(*conn);
+                        if (m_syncAction)
+                            m_syncAction->setEnabled(m_settings.cloudSync.enabled);
+                        m_settings.cloudSync.lastSyncAt = report.finishedAt.isValid()
+                                                             ? report.finishedAt
+                                                             : QDateTime::currentDateTime();
+                        m_settings.cloudSync.lastSyncStatus = report.summary();
+                        QString err;
+                        if (!m_settings.sync(&err) && m_tray)
+                            m_tray->showMessage(
+                                QStringLiteral("SnapTrans 云同步"),
+                                QStringLiteral("同步结果回写配置失败：%1").arg(err),
+                                QSystemTrayIcon::Warning, 5000);
+                        reloadSyncedData(configSynced);
+                        if (m_settingsDlg)
+                            m_settingsDlg->setCloudSyncStatus(
+                                m_settings.cloudSync.lastSyncAt,
+                                m_settings.cloudSync.lastSyncStatus, false);
+                        if (m_tray)
+                            m_tray->showMessage(
+                                QStringLiteral("SnapTrans 云同步"),
+                                report.ok() ? report.summary()
+                                            : QStringLiteral("同步未完全成功：%1")
+                                                  .arg(report.error),
+                                report.ok() ? QSystemTrayIcon::Information
+                                            : QSystemTrayIcon::Warning,
+                                6000);
+                    });
+    m_syncEngine->sync(settings, dataDir(), m_settings.configPath(),
+                       SyncEngine::proxyFromSettings(m_settings.proxyMode,
+                                                     m_settings.proxyHost,
+                                                     m_settings.proxyPort));
+}
+
+void AppController::reloadSyncedData(bool configSynced)
+{
+    // 同步后各数据层重读磁盘，否则内存旧数据下次 save 会覆盖同步结果
+    QString err;
+    if (m_vocab && !m_vocab->load(&err) && m_tray)
+        m_tray->showMessage(QStringLiteral("SnapTrans 生词本"), err,
+                            QSystemTrayIcon::Warning, 8000);
+    if (m_glossary)
+        m_glossary->load();
+    if (m_textDlg)
+        m_textDlg->reloadGlossary();
+    if (m_history)
+        m_history->reload();
+    updateVocabTrayLabel();
+    if (configSynced)
+        applyReload(true); // 配置被远程覆盖：热键/代理/精灵/自动同步一并刷新
 }
 
 void AppController::quitApp()

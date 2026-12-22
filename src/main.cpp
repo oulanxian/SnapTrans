@@ -99,7 +99,7 @@ int main(int argc, char* argv[])
     QApplication app(argc, argv);
     QApplication::setApplicationName(QStringLiteral("SnapTrans"));
     QApplication::setOrganizationName(QStringLiteral("SnapTrans"));
-    QApplication::setApplicationVersion(QStringLiteral("0.1.0"));
+    QApplication::setApplicationVersion(QStringLiteral("0.2.0"));
     // 统一所有界面的视觉风格（Fusion + 浅蓝青主题 + 素净卡片）
     UiStyle::apply(app);
     QApplication::setWindowIcon(UiStyle::appIcon());

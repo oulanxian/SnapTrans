@@ -326,6 +326,52 @@ void drawLineGlyph(QPainter& p, const QString& name)
         path.lineTo(5, 5.5); path.closeSubpath();
         p.drawPath(path);
         line(9, 11.5, 11.2, 13.7); line(11.2, 13.7, 15.2, 9.3);
+    } else if (name == QLatin1String("keyboard")) {
+        rect(2.5, 6.5, 19, 11, 2);
+        for (qreal x : {5.5, 9.0, 12.5, 16.0}) { line(x, 10, x + 1.2, 10); line(x, 13.5, x + 1.2, 13.5); }
+        line(8.5, 16.8, 15.5, 16.8);
+    } else if (name == QLatin1String("network")) {
+        p.drawEllipse(QPointF(12, 5.5), 2.6, 2.6);
+        p.drawEllipse(QPointF(5.5, 18), 2.6, 2.6);
+        p.drawEllipse(QPointF(18.5, 18), 2.6, 2.6);
+        line(10.6, 7.6, 6.9, 15.7); line(13.4, 7.6, 17.1, 15.7); line(8.1, 18, 15.9, 18);
+    } else if (name == QLatin1String("history")) {
+        p.drawArc(QRectF(4, 4.5, 16, 16), 55 * 16, 300 * 16);
+        line(4, 4.5, 4, 9); line(4, 9, 8.5, 9);
+        line(12, 8.5, 12, 12.5); line(12, 12.5, 15.5, 14.5);
+    } else if (name == QLatin1String("book")) {
+        QPainterPath path;
+        path.moveTo(12, 6.5);
+        path.quadTo(8.5, 4.2, 4.5, 4.8);
+        path.lineTo(4.5, 18.5);
+        path.quadTo(8.5, 17.9, 12, 20);
+        path.quadTo(15.5, 17.9, 19.5, 18.5);
+        path.lineTo(19.5, 4.8);
+        path.quadTo(15.5, 4.2, 12, 6.5);
+        path.closeSubpath();
+        p.drawPath(path);
+        line(12, 6.5, 12, 20);
+    } else if (name == QLatin1String("dropper")) {
+        line(14.5, 3.5, 20.5, 9.5); line(17.5, 6.5, 14, 10);
+        QPainterPath path;
+        path.moveTo(15.5, 8.5); path.lineTo(10, 14); path.lineTo(4.5, 19.5);
+        path.lineTo(6, 15.5); path.lineTo(11.5, 10); path.closeSubpath();
+        p.drawPath(path);
+        line(12.8, 11.2, 16.8, 15.2);
+    } else if (name == QLatin1String("sync")) {
+        p.drawArc(QRectF(4.5, 4.5, 15, 15), 30 * 16, 230 * 16);
+        line(19.8, 4.2, 19.8, 8.8); line(19.8, 8.8, 15.2, 8.8);
+        p.drawArc(QRectF(4.5, 4.5, 15, 15), 210 * 16, 230 * 16);
+        line(4.2, 19.8, 4.2, 15.2); line(4.2, 15.2, 8.8, 15.2);
+    } else if (name == QLatin1String("qr")) {
+        rect(4, 4, 7, 7, 1.5); rect(13, 4, 7, 7, 1.5); rect(4, 13, 7, 7, 1.5);
+        line(7.5, 7.5, 7.5, 7.5); line(16.5, 7.5, 16.5, 7.5); line(7.5, 16.5, 7.5, 16.5);
+        line(13.5, 13.5, 16.5, 13.5); line(16.5, 16.5, 20, 16.5);
+        line(13.5, 20, 16.5, 20); line(20, 20, 20, 20);
+    } else if (name == QLatin1String("longcapture")) {
+        rect(7, 3, 10, 18, 2);
+        line(7, 8.5, 17, 8.5); line(7, 15.5, 17, 15.5);
+        line(12, 10.8, 12, 13.2); line(10.4, 12, 12, 13.6); line(13.6, 12, 12, 13.6);
     } else if (name == QLatin1String("backup")) {
         p.drawArc(QRectF(4.5, 4.5, 15, 15), 55 * 16, 300 * 16);
         line(12, 8, 12, 12.5); line(12, 12.5, 15, 14.5);
@@ -344,7 +390,11 @@ bool knownLineIcon(const QString& name)
         QStringLiteral("eye-off"), QStringLiteral("plus"), QStringLiteral("minus"),
         QStringLiteral("chevron-down"), QStringLiteral("chevron-up"),
         QStringLiteral("trash"), QStringLiteral("power"), QStringLiteral("shield"),
-        QStringLiteral("backup")};
+        QStringLiteral("backup"), QStringLiteral("keyboard"),
+        QStringLiteral("network"), QStringLiteral("history"),
+        QStringLiteral("book"), QStringLiteral("dropper"),
+        QStringLiteral("sync"), QStringLiteral("qr"),
+        QStringLiteral("longcapture")};
     return kNames.contains(name);
 }
 

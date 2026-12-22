@@ -20,6 +20,19 @@ set(SNAPTRANS_OCR_MODELS_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/models)
 set(SNAPTRANS_HAS_OCR_RUNTIME ON)
 add_subdirectory(third_party/lwppocr)
 
+# quirc：二维码解码（ISC），源码 vendor 在 third_party/quirc，静态链接。
+add_subdirectory(third_party/quirc)
+
+# Linux/X11 自动滚动注入需要 libXtst（长截图）；缺失时自动滚动降级为手动。
+set(SNAPTRANS_HAVE_XTEST OFF)
+if(UNIX AND NOT APPLE)
+    find_package(X11 QUIET)
+    find_path(SNAPTRANS_XTEST_INCLUDE_DIR X11/extensions/XTest.h)
+    if((TARGET X11::Xtst OR X11_Xtst_LIB) AND SNAPTRANS_XTEST_INCLUDE_DIR)
+        set(SNAPTRANS_HAVE_XTEST ON)
+    endif()
+endif()
+
 function(snaptrans_deploy_ocr_models target)
     foreach(variant tiny small medium)
         if(EXISTS "${SNAPTRANS_OCR_MODELS_ROOT}/ppocrv6-${variant}")
@@ -40,7 +53,15 @@ function(snaptrans_common_options target)
     if(EXISTS "${LWPPOCR_DIR}/include")
         target_include_directories(${target} PRIVATE ${LWPPOCR_DIR}/include)
     endif()
-    target_link_libraries(${target} PRIVATE lw_ppocr_c)
+    target_link_libraries(${target} PRIVATE lw_ppocr_c quirc)
+    if(SNAPTRANS_HAVE_XTEST)
+        target_compile_definitions(${target} PRIVATE SNAPTRANS_HAVE_XTEST)
+        if(TARGET X11::Xtst)
+            target_link_libraries(${target} PRIVATE X11::Xtst)
+        else()
+            target_link_libraries(${target} PRIVATE ${X11_Xtst_LIB})
+        endif()
+    endif()
 endfunction()
 
 set(SNAPTRANS_SOURCES
@@ -60,6 +81,17 @@ set(SNAPTRANS_SOURCES
     src/ocrtoolwindow.cpp
     src/uistyle.cpp
     src/desktopsprite.cpp
+    src/longcapture.cpp
+    src/qrdecode.cpp
+    src/colorpicker.cpp
+    src/capturehistory.cpp
+    src/ocrlayout.cpp
+    src/glossary.cpp
+    src/vocabstore.cpp
+    src/vocabui.cpp
+    src/syncmerge.cpp
+    src/webdavclient.cpp
+    src/cloudsync.cpp
 )
 set(SNAPTRANS_HEADERS
     src/appcontroller.h
@@ -77,6 +109,17 @@ set(SNAPTRANS_HEADERS
     src/ocrtoolwindow.h
     src/uistyle.h
     src/desktopsprite.h
+    src/longcapture.h
+    src/qrdecode.h
+    src/colorpicker.h
+    src/capturehistory.h
+    src/ocrlayout.h
+    src/glossary.h
+    src/vocabstore.h
+    src/vocabui.h
+    src/syncmerge.h
+    src/webdavclient.h
+    src/cloudsync.h
 )
 
 # ---- 精灵与应用图标资源 ----
@@ -173,7 +216,8 @@ target_link_libraries(SnapTrans PRIVATE Qt6::Widgets Qt6::Network Qt6::Concurren
 if(WIN32)
     target_link_libraries(SnapTrans PRIVATE dwmapi)
 elseif(APPLE)
-    target_link_libraries(SnapTrans PRIVATE "-framework Carbon")
+    # Carbon：全局热键；ApplicationServices：长截图自动滚动的 CGEvent 注入
+    target_link_libraries(SnapTrans PRIVATE "-framework Carbon" "-framework ApplicationServices")
 elseif(UNIX)
     find_package(X11 REQUIRED)
     target_link_libraries(SnapTrans PRIVATE X11::X11)
@@ -184,9 +228,17 @@ snaptrans_deploy_ocr_models(SnapTrans)
 # 控制台自测程序：验证配置/OCR/翻译链路（隔离配置，不动真实密钥）
 if(SNAPTRANS_BUILD_SELFTEST)
     add_executable(selftest selftest/selftest.cpp
-        src/ocr.cpp src/translator.cpp src/localserver.cpp src/appsettings.cpp)
+        src/ocr.cpp src/translator.cpp src/localserver.cpp src/appsettings.cpp
+        src/longcapture.cpp src/qrdecode.cpp src/colorpicker.cpp
+        src/capturehistory.cpp src/ocrlayout.cpp src/glossary.cpp
+        src/vocabstore.cpp src/vocabui.cpp src/syncmerge.cpp
+        src/webdavclient.cpp src/cloudsync.cpp src/uistyle.cpp)
     target_include_directories(selftest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-    target_link_libraries(selftest PRIVATE Qt6::Gui Qt6::Network Qt6::Concurrent)
+    # Widgets：长截图/取色器是 QWidget 类，selftest 测拼接/解码也要能链接
+    target_link_libraries(selftest PRIVATE Qt6::Widgets Qt6::Gui Qt6::Network Qt6::Concurrent)
+    if(APPLE)
+        target_link_libraries(selftest PRIVATE "-framework ApplicationServices")
+    endif()
     snaptrans_common_options(selftest)
     snaptrans_deploy_ocr_models(selftest)
 endif()

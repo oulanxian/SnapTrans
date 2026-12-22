@@ -10,8 +10,8 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCoreApplication>
+#include <QCloseEvent>
 #include <QDesktopServices>
-#include <QDialogButtonBox>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -23,12 +23,18 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QPointer>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QScreen>
 #include <QScrollArea>
 #include <QSpinBox>
 #include <QStyle>
-#include <QTabWidget>
+#include <QButtonGroup>
+#include <QPainter>
+#include <QPainterPath>
+#include <QStackedWidget>
+#include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -190,7 +196,7 @@ QFormLayout* makeForm()
     auto* form = new QFormLayout;
     form->setContentsMargins(0, 0, 0, 0);
     form->setHorizontalSpacing(14);
-    form->setVerticalSpacing(8);
+    form->setVerticalSpacing(6);
     form->setLabelAlignment(Qt::AlignRight | Qt::AlignVCenter);
     form->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
     form->setRowWrapPolicy(QFormLayout::DontWrapRows);
@@ -202,11 +208,85 @@ QVBoxLayout* addSection(QVBoxLayout* pageLay, QWidget* page, const QString& titl
 {
     auto* card = UiStyle::card(page);
     auto* body = new QVBoxLayout(card);
-    body->setContentsMargins(14, 12, 14, 14);
-    body->setSpacing(10);
+    body->setContentsMargins(14, 10, 14, 12);
+    body->setSpacing(7);
     body->addWidget(UiStyle::section(title, card));
     pageLay->addWidget(card);
     return body;
+}
+
+// 精灵小头像（与小窗同图裁切头部，圆形遮罩）；资源缺失时回退应用图标
+QPixmap spriteAvatar(int size)
+{
+    QPixmap sprite(QStringLiteral(":/sprite/sprite-idle.png"));
+    if (sprite.isNull()) {
+        const QString appDir = QCoreApplication::applicationDirPath();
+        for (const QString& path : {appDir + QStringLiteral("/resources/sprite/sprite-idle.png"),
+                                    appDir + QStringLiteral("/../resources/sprite/sprite-idle.png")})
+            if (sprite.load(path))
+                break;
+    }
+    QPixmap out(size * 2, size * 2);
+    out.fill(Qt::transparent);
+    QPainter painter(&out);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    QPainterPath clip;
+    clip.addEllipse(out.rect());
+    painter.setClipPath(clip);
+    painter.fillRect(out.rect(), QColor(0xE3, 0xF1, 0xF8));
+    if (!sprite.isNull()) {
+        const qreal sx = sprite.width() / 1247.0;
+        const qreal sy = sprite.height() / 1598.0;
+        const QRect head(qRound(30 * sx), qRound(10 * sy), qRound(880 * sx), qRound(880 * sy));
+        painter.drawPixmap(out.rect(), sprite, head.intersected(sprite.rect()));
+    }
+    painter.setClipping(false);
+    painter.setPen(QPen(QColor(0xB9, 0xD9, 0xEA), 2.0));
+    painter.setBrush(Qt::NoBrush);
+    painter.drawEllipse(out.rect().adjusted(1, 1, -1, -1));
+    out.setDevicePixelRatio(2.0);
+    return out;
+}
+
+// 只读状态行：左标签右值，值可换行（路径等长文本）
+QLabel* addStatusRow(QVBoxLayout* body, QWidget* page, const QString& label, const QString& value)
+{
+    auto* row = new QHBoxLayout;
+    row->setSpacing(12);
+    auto* name = new QLabel(label, page);
+    name->setStyleSheet(QStringLiteral("color:#6B8591; font-size:12px; background:transparent;"));
+    name->setFixedWidth(92);
+    auto* val = new QLabel(value, page);
+    val->setWordWrap(true);
+    val->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    val->setStyleSheet(QStringLiteral("color:#1D3542; font-size:12px; background:transparent;"));
+    row->addWidget(name, 0, Qt::AlignTop);
+    row->addWidget(val, 1);
+    body->addLayout(row);
+    return val;
+}
+
+QString engineDisplayName(const QString& code, const QString& aiModel = QString())
+{
+    if (code == QLatin1String("local")) return QStringLiteral("本地混元 Hy-MT3（离线）");
+    if (code == QLatin1String("ai"))
+        return aiModel.trimmed().isEmpty()
+                   ? QStringLiteral("AI 模型")
+                   : QStringLiteral("AI 模型（%1）").arg(aiModel.trimmed());
+    if (code == QLatin1String("google_free")) return QStringLiteral("Google 免费接口");
+    if (code == QLatin1String("mymemory")) return QStringLiteral("MyMemory（在线）");
+    return code;
+}
+
+// AI 协议默认 Base URL（协议切换且输入框仍为旧默认时自动换成新默认）
+QString aiDefaultBaseUrl(const QString& protocol)
+{
+    if (protocol == QLatin1String("anthropic"))
+        return QStringLiteral("https://api.anthropic.com");
+    if (protocol == QLatin1String("gemini"))
+        return QStringLiteral("https://generativelanguage.googleapis.com");
+    return QStringLiteral("https://api.openai.com");
 }
 
 } // namespace
@@ -219,27 +299,95 @@ SettingsDialog::SettingsDialog(AppSettings* settings, QWidget* parent)
     setProperty("appWindow", true);
     setWindowTitle(QStringLiteral("SnapTrans 设置"));
     // 小屏/高 DPI 钳制：不超过屏幕可用区域，页面可滚动
-    QRect avail(0, 0, 720, 690);
+    QRect avail(0, 0, 800, 620);
     if (QScreen* screen = QGuiApplication::primaryScreen())
         avail = screen->availableGeometry();
-    setMinimumSize(qMin(660, avail.width()), qMin(620, avail.height()));
-    resize(qMin(720, avail.width()), qMin(690, avail.height()));
+    setMinimumSize(qMin(720, avail.width()), qMin(560, avail.height()));
+    resize(qMin(820, avail.width()), qMin(640, avail.height()));
+
+    // 自动保存防抖：连续改动合并为一次落盘
+    m_saveTimer = new QTimer(this);
+    m_saveTimer->setSingleShot(true);
+    m_saveTimer->setInterval(500);
+    connect(m_saveTimer, &QTimer::timeout, this, [this] { commitSave(); });
+    // 「已保存」小字短暂显示后清除（错误提示不自动清除）
+    m_statusTimer = new QTimer(this);
+    m_statusTimer->setSingleShot(true);
+    m_statusTimer->setInterval(2000);
+    connect(m_statusTimer, &QTimer::timeout, this, [this] {
+        for (QLabel* label : m_pageStatus)
+            if (label->property("transient").toBool())
+                label->clear();
+    });
 
     auto* root = new QVBoxLayout(this);
-    root->setContentsMargins(18, 16, 18, 16);
+    root->setContentsMargins(18, 14, 18, 14);
     root->setSpacing(12);
 
-    // ---------------- 标题区 ----------------
-    auto* head = new QVBoxLayout;
-    head->setSpacing(2);
-    head->addWidget(UiStyle::title(QStringLiteral("设置"), this));
-    head->addWidget(UiStyle::subtitle(
-        QStringLiteral("修改后点击「保存」生效；快捷键、OCR 模型、翻译引擎与网络设置会在保存后立即重载"), this));
+    // ---------------- 标题区：精灵头像 + 名称 + 版本 ----------------
+    auto* head = new QHBoxLayout;
+    head->setSpacing(12);
+    auto* avatar = new QLabel(this);
+    avatar->setPixmap(spriteAvatar(44));
+    avatar->setFixedSize(44, 44);
+    head->addWidget(avatar, 0, Qt::AlignVCenter);
+    auto* headText = new QVBoxLayout;
+    headText->setSpacing(1);
+    headText->addWidget(UiStyle::title(QStringLiteral("SnapTrans 设置"), this));
+    headText->addWidget(UiStyle::subtitle(
+        QStringLiteral("修改后自动保存并立即生效，快捷键、OCR 模型、翻译引擎与网络设置随改随重载"), this));
+    head->addLayout(headText, 1);
+    const QString version = QCoreApplication::applicationVersion();
+    head->addWidget(UiStyle::badge(
+                        version.isEmpty() ? QStringLiteral("v0.2.0")
+                                          : QStringLiteral("v") + version, this),
+                    0, Qt::AlignVCenter);
     root->addLayout(head);
 
-    m_tabs = new QTabWidget(this);
-    m_tabs->setUsesScrollButtons(false);
-    root->addWidget(m_tabs, 1);
+    // ---------------- 左侧导航 + 内容区 ----------------
+    auto* bodyRow = new QHBoxLayout;
+    bodyRow->setSpacing(14);
+
+    auto* nav = new QFrame(this);
+    nav->setObjectName(QStringLiteral("settingsNav"));
+    nav->setFixedWidth(164);
+    nav->setStyleSheet(QStringLiteral(
+        "#settingsNav { background:#FFFFFF; border:1px solid #DCE8F0; border-radius:14px; }"
+        "#settingsNav QPushButton { background:transparent; border:none; border-radius:10px;"
+        "  color:#3D5A68; font-size:13px; text-align:left; padding:0 12px; }"
+        "#settingsNav QPushButton:hover { background:#EDF6FA; color:#1E6E8C; }"
+        "#settingsNav QPushButton:checked { background:#DDEFF6; color:#0E6E8C; font-weight:600; }"));
+    auto* navLay = new QVBoxLayout(nav);
+    navLay->setContentsMargins(8, 10, 8, 10);
+    navLay->setSpacing(4);
+    auto* navGroup = new QButtonGroup(this);
+    navGroup->setExclusive(true);
+    const struct { const char* title; const char* icon; } kNavItems[] = {
+        {"常规", "settings"}, {"快捷键", "keyboard"}, {"OCR", "scan"},
+        {"翻译", "translate"}, {"网络", "network"}, {"截图保存", "camera"},
+        {"云同步", "sync"},
+    };
+    for (int i = 0; i < 7; ++i) {
+        auto* btn = new QPushButton(
+            UiStyle::lineIcon(QString::fromUtf8(kNavItems[i].icon), QColor(0x2E, 0x7F, 0xA8), 19),
+            QString::fromUtf8(kNavItems[i].title), nav);
+        btn->setCheckable(true);
+        btn->setFixedHeight(40);
+        btn->setIconSize(QSize(19, 19));
+        btn->setCursor(Qt::PointingHandCursor);
+        btn->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        navGroup->addButton(btn, i);
+        navLay->addWidget(btn);
+        m_navBtns.append(btn);
+    }
+    navLay->addStretch(1);
+    auto* navHint = UiStyle::hint(QStringLiteral("精灵小窗与截图工具栏共用这里的引擎与模型设置。"), nav);
+    navLay->addWidget(navHint);
+    bodyRow->addWidget(nav);
+
+    m_pages = new QStackedWidget(this);
+    bodyRow->addWidget(m_pages, 1);
+    root->addLayout(bodyRow, 1);
 
     buildGeneralTab();
     buildHotkeyTab();
@@ -247,22 +395,12 @@ SettingsDialog::SettingsDialog(AppSettings* settings, QWidget* parent)
     buildTranslateTab();
     buildNetworkTab();
     buildSaveTab();
+    buildCloudTab();
 
-    auto* box = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel,
-                                     Qt::Horizontal, this);
-    QPushButton* saveBtn = box->button(QDialogButtonBox::Save);
-    saveBtn->setText(QStringLiteral("保存"));
-    saveBtn->setProperty("variant", "primary");
-    saveBtn->setCursor(Qt::PointingHandCursor);
-    saveBtn->setDefault(true);
-    QPushButton* cancelBtn = box->button(QDialogButtonBox::Cancel);
-    cancelBtn->setText(QStringLiteral("取消"));
-    connect(box, &QDialogButtonBox::accepted, this, [this] {
-        if (save())
-            accept();
-    });
-    connect(box, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    root->addWidget(box);
+    for (QComboBox* combo : findChildren<QComboBox*>())
+        combo->setMinimumWidth(280);
+    connect(navGroup, &QButtonGroup::idClicked, this, &SettingsDialog::showPage);
+    showPage(0);
 }
 
 SettingsDialog::~SettingsDialog()
@@ -271,14 +409,79 @@ SettingsDialog::~SettingsDialog()
         emit hotkeyRecordingChanged(false);
 }
 
-void SettingsDialog::addTabPage(QWidget* page, const QString& title)
+void SettingsDialog::addPage(QWidget* page, const QString& title, const QString& iconName)
 {
+    Q_UNUSED(title);
+    Q_UNUSED(iconName);
     auto* scroll = new QScrollArea(this);
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setStyleSheet(QStringLiteral("QScrollArea { background:transparent; }"));
+    scroll->viewport()->setStyleSheet(QStringLiteral("background:transparent;"));
     scroll->setWidget(page);
-    m_tabs->addTab(scroll, title);
+    m_pages->addWidget(scroll);
+}
+
+void SettingsDialog::showPage(int index)
+{
+    if (index < 0 || index >= m_pages->count())
+        return;
+    m_pages->setCurrentIndex(index);
+    if (index < m_navBtns.size())
+        m_navBtns.at(index)->setChecked(true);
+}
+
+// 每页顶部状态/错误标签：预留一行高度，成功绿字短暂显示、校验失败红字常驻到下次成功
+void SettingsDialog::addPageStatus(QVBoxLayout* pageLay, QWidget* page)
+{
+    auto* label = new QLabel(page);
+    label->setWordWrap(true);
+    label->setMinimumHeight(16);
+    label->setStyleSheet(QStringLiteral("font-size:12px; background:transparent;"));
+    pageLay->addWidget(label);
+    m_pageStatus.append(label); // 构建顺序与页面下标一致
+}
+
+void SettingsDialog::showStatus(int pageIndex, const QString& text, bool isError)
+{
+    if (pageIndex < 0 || pageIndex >= m_pageStatus.size())
+        return;
+    QLabel* label = m_pageStatus.at(pageIndex);
+    label->setText(text);
+    label->setStyleSheet(isError
+                             ? QStringLiteral("color:#C0392B; font-size:12px; background:transparent;")
+                             : QStringLiteral("color:#1E8449; font-size:12px; background:transparent;"));
+    label->setProperty("transient", !isError);
+    if (!isError)
+        m_statusTimer->start();
+}
+
+void SettingsDialog::scheduleSave()
+{
+    m_saveTimer->start(); // 防抖 500ms：连续改动只落盘一次
+}
+
+bool SettingsDialog::flushSave()
+{
+    m_saveTimer->stop();
+    if (!isDirty())
+        return true;
+    return commitSave();
+}
+
+void SettingsDialog::closeEvent(QCloseEvent* event)
+{
+    flushSave(); // 已自动保存；关窗前把防抖窗口内的改动也落盘
+    // 以 Accepted 关闭，复用总控 finished(Accepted) -> reloadSettings 的全量重载路径
+    setResult(QDialog::Accepted);
+    QDialog::closeEvent(event);
+}
+
+void SettingsDialog::reject()
+{
+    flushSave();
+    accept(); // 同 closeEvent：不丢改动且触发总控重载
 }
 
 // ---------------------------------------------------------------- 常规
@@ -286,8 +489,9 @@ void SettingsDialog::buildGeneralTab()
 {
     auto* page = new QWidget(this);
     auto* lay = new QVBoxLayout(page);
-    lay->setContentsMargins(0, 10, 0, 0);
-    lay->setSpacing(12);
+    lay->setContentsMargins(2, 2, 6, 2);
+    lay->setSpacing(10);
+    addPageStatus(lay, page);
 
     // 界面与启动
     {
@@ -317,7 +521,7 @@ void SettingsDialog::buildGeneralTab()
         } else {
             // 非法/当前平台不支持的现值：保留为一项，避免保存时被静默改掉并删自启
             m_autoStart->addItem(
-                QStringLiteral("当前配置值“%1”（无效或本平台不支持，保存不改动将保留）")
+                QStringLiteral("当前配置值“%1”（无效或本平台不支持，不改动将保留）")
                     .arg(m_settings->autoStart),
                 m_settings->autoStart);
             m_autoStart->setCurrentIndex(m_autoStart->count() - 1);
@@ -345,11 +549,27 @@ void SettingsDialog::buildGeneralTab()
             ), page));
     }
 
+    // 当前状态（只读真实值）
+    {
+        QVBoxLayout* body = addSection(lay, page, QStringLiteral("当前状态"));
+        const QString version = QCoreApplication::applicationVersion();
+        addStatusRow(body, page, QStringLiteral("版本"),
+                     version.isEmpty() ? QStringLiteral("0.2.0") : version);
+        m_statusOcr = addStatusRow(body, page, QStringLiteral("OCR 模型"),
+                     m_settings->ocrModel == QLatin1String("tiny") ? QStringLiteral("Tiny（最快）")
+                     : m_settings->ocrModel == QLatin1String("medium") ? QStringLiteral("Medium（精度优先）")
+                                                                        : QStringLiteral("Small（均衡，默认）"));
+        m_statusEngine = addStatusRow(body, page, QStringLiteral("翻译引擎"),
+                                      engineDisplayName(m_settings->translator, m_settings->aiModel));
+        addStatusRow(body, page, QStringLiteral("配置文件"),
+                     QDir::toNativeSeparators(m_settings->configPath()));
+    }
+
     // 配置备份
     {
         QVBoxLayout* body = addSection(lay, page, QStringLiteral("配置备份"));
         m_autoBackup = new QCheckBox(QStringLiteral("退出时自动备份配置（backups/ 目录，保留最近 10 份）"), page);
-        m_autoBackup->setToolTip(QStringLiteral("备份含翻译引擎密钥（明文），请勿分享 backups/ 里的文件"));
+        m_autoBackup->setToolTip(QStringLiteral("备份含 AI 模型 API 密钥（明文），请勿分享 backups/ 里的文件"));
         m_autoBackup->setChecked(m_settings->autoBackupConfig);
         body->addWidget(m_autoBackup);
 
@@ -367,16 +587,10 @@ void SettingsDialog::buildGeneralTab()
         restartAdmin->setToolTip(QStringLiteral("以管理员权限重新启动 SnapTrans（当前程序将退出）"));
         btnRow->addWidget(restartAdmin);
         connect(restartAdmin, &QPushButton::clicked, this, [this] {
-            if (isDirty()) {
-                const auto choice = QMessageBox::question(
-                    this, QStringLiteral("以管理员身份重启"),
-                    QStringLiteral("设置有未保存的修改。重启前先保存吗？"),
-                    QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel,
-                    QMessageBox::Save);
-                if (choice == QMessageBox::Cancel)
-                    return;
-                if (choice == QMessageBox::Save && !save())
-                    return; // 校验/写入失败：留在当前进程，不重启
+            if (!flushSave()) {
+                QMessageBox::warning(this, QStringLiteral("以管理员身份重启"),
+                                     QStringLiteral("设置写入失败，已取消重启（详见页面顶部提示）。"));
+                return;
             }
             QString error;
             if (SystemOptions::restartAsAdmin(QCoreApplication::applicationFilePath(), &error)) {
@@ -390,11 +604,12 @@ void SettingsDialog::buildGeneralTab()
         body->addLayout(btnRow);
 
         connect(m_backupNow, &QPushButton::clicked, this, [this] {
+            flushSave(); // 备份包含最新自动保存的设置
             const QString p = SystemOptions::backupConfig(m_settings->configPath());
             QMessageBox::information(
                 this, QStringLiteral("备份"),
                 p.isEmpty() ? QStringLiteral("备份失败")
-                            : QStringLiteral("已备份到：\n%1\n\n注意：备份含翻译引擎密钥"
+                            : QStringLiteral("已备份到：\n%1\n\n注意：备份含 AI 模型 API 密钥"
                                              "（明文），请勿分享该文件。")
                                   .arg(p));
         });
@@ -404,8 +619,16 @@ void SettingsDialog::buildGeneralTab()
         });
     }
 
-    lay->addStretch(1);
-    addTabPage(page, QStringLiteral("常规"));
+    connect(m_language, &QComboBox::currentIndexChanged, this,
+            [this] { scheduleSave(); });
+    connect(m_autoStart, &QComboBox::currentIndexChanged, this,
+            [this] { scheduleSave(); });
+    connect(m_desktopSprite, &QCheckBox::toggled, this,
+            [this] { scheduleSave(); });
+    connect(m_autoBackup, &QCheckBox::toggled, this,
+            [this] { scheduleSave(); });
+
+    addPage(page, QStringLiteral("常规"), QStringLiteral("settings"));
 }
 
 // ---------------------------------------------------------------- 快捷键
@@ -413,8 +636,9 @@ void SettingsDialog::buildHotkeyTab()
 {
     auto* page = new QWidget(this);
     auto* lay = new QVBoxLayout(page);
-    lay->setContentsMargins(0, 10, 0, 0);
-    lay->setSpacing(12);
+    lay->setContentsMargins(2, 2, 6, 2);
+    lay->setSpacing(10);
+    addPageStatus(lay, page);
 
     QVBoxLayout* body = addSection(lay, page, QStringLiteral("全局热键"));
     auto* form = makeForm();
@@ -437,6 +661,8 @@ void SettingsDialog::buildHotkeyTab()
     for (const auto& [name, btn] : keyButtons) {
         btn->onListeningChanged = [this](bool on) {
             m_recording = on;
+            if (!on)
+                flushSave(); // 先落盘更新 m_settings，总控恢复热键时注册的才是新组合
             emit hotkeyRecordingChanged(on);
         };
         btn->validator = [keyButtons, btn](const QString& candidate) {
@@ -460,14 +686,20 @@ void SettingsDialog::buildHotkeyTab()
         static_cast<KeyCaptureButton*>(m_textKeyBtn)->setValue(QStringLiteral("Ctrl+Alt+T"));
         static_cast<KeyCaptureButton*>(m_ocrKeyBtn)->setValue(QStringLiteral("Ctrl+Alt+O"));
         static_cast<KeyCaptureButton*>(m_pinKeyBtn)->setValue(QStringLiteral("Ctrl+Alt+P"));
+        flushSave();
+        emit hotkeyRecordingChanged(false); // 复用总控的热键恢复路径，立即按新组合重新注册
     });
 
-    lay->addWidget(UiStyle::hint(QStringLiteral(
-        "录制：点击按钮后按下组合键；Backspace 清除（禁用该热键）；Esc 取消。\n"
-        "无修饰单键会被拒绝（F 键除外），四项热键不能重复；录制期间全局热键暂停。\n"
-        "与 Snipaste 共存时请避开其占用的 F1 / F3。"), page));
-    lay->addStretch(1);
-    addTabPage(page, QStringLiteral("快捷键"));
+    {
+        QVBoxLayout* body = addSection(lay, page, QStringLiteral("录制说明"));
+        body->addWidget(UiStyle::hint(QStringLiteral(
+            "• 点击按钮后按下组合键即完成录制；Backspace 清除（禁用该热键），Esc 取消。\n"
+            "• 无修饰单键会被拒绝（F 键除外），避免劫持全系统打字；四项热键不能重复。\n"
+            "• 录制期间全局热键自动暂停，录完恢复。\n"
+            "• 与 Snipaste 共存时请避开其占用的 F1 / F3。\n"
+            "• 录制完成即自动保存并重新注册；某个热键不生效，通常是被其它程序占用，换一组组合即可。"), page));
+    }
+    addPage(page, QStringLiteral("快捷键"), QStringLiteral("keyboard"));
 }
 
 // ---------------------------------------------------------------- OCR
@@ -475,8 +707,9 @@ void SettingsDialog::buildOcrTab()
 {
     auto* page = new QWidget(this);
     auto* lay = new QVBoxLayout(page);
-    lay->setContentsMargins(0, 10, 0, 0);
-    lay->setSpacing(12);
+    lay->setContentsMargins(2, 2, 6, 2);
+    lay->setSpacing(10);
+    addPageStatus(lay, page);
 
     {
         QVBoxLayout* body = addSection(lay, page, QStringLiteral("OCR 识别模型（PP-OCRv6）"));
@@ -491,16 +724,20 @@ void SettingsDialog::buildOcrTab()
         m_ocrModel->setToolTip(QStringLiteral("三档均为本地离线模型，中英文共用"));
         form->addRow(QStringLiteral("模型等级"), m_ocrModel);
         body->addLayout(form);
+        connect(m_ocrModel, &QComboBox::currentIndexChanged, this,
+                [this] { scheduleSave(); });
     }
 
-    lay->addWidget(UiStyle::hint(QStringLiteral(
-        "• Tiny：速度最快、内存占用最低，适合配置较低的电脑或简单清晰的截图。\n"
-        "• Small：默认档位，速度与准确率比较均衡，适合日常截图文字提取。\n"
-        "• Medium：参数量最大，复杂排版、小字和低清晰度图片更准，但识别更慢、占用内存更高。\n"
-        "• 三档模型均随程序放在 models\\ppocrv6-tiny / ppocrv6-small / ppocrv6-medium，离线可用。\n"
-        "• 修改后点击「保存」立即生效：下一次 OCR 自动重新加载所选模型，无需重启程序。"), page));
-    lay->addStretch(1);
-    addTabPage(page, QStringLiteral("OCR"));
+    {
+        QVBoxLayout* body = addSection(lay, page, QStringLiteral("三档怎么选"));
+        addStatusRow(body, page, QStringLiteral("Tiny"), QStringLiteral("约 7 MB · 最快、内存最低，适合配置较低的电脑或清晰截图"));
+        addStatusRow(body, page, QStringLiteral("Small"), QStringLiteral("约 32 MB · 默认档，速度与准确率均衡，适合日常提取"));
+        addStatusRow(body, page, QStringLiteral("Medium"), QStringLiteral("约 140 MB · 精度优先，复杂排版/小字/低清图更准，识别更慢"));
+        body->addWidget(UiStyle::hint(QStringLiteral(
+            "三档模型均随程序放在 models/ppocrv6-tiny、ppocrv6-small、ppocrv6-medium，离线可用；"
+            "中英文共用同一模型。修改后自动保存并立即生效，下一次 OCR 自动重新加载，无需重启。"), page));
+    }
+    addPage(page, QStringLiteral("OCR"), QStringLiteral("scan"));
 }
 
 // ---------------------------------------------------------------- 翻译
@@ -508,23 +745,154 @@ void SettingsDialog::buildTranslateTab()
 {
     auto* page = new QWidget(this);
     auto* lay = new QVBoxLayout(page);
-    lay->setContentsMargins(0, 10, 0, 0);
-    lay->setSpacing(12);
+    lay->setContentsMargins(2, 2, 6, 2);
+    lay->setSpacing(10);
+    addPageStatus(lay, page);
 
-    // 翻译引擎
+    // 旧 DeepL/百度引擎迁移提示
+    if (!m_settings->legacyEngineMigrated.isEmpty()) {
+        auto* banner = new QLabel(
+            QStringLiteral("原 DeepL/百度翻译已迁移为 AI 模型，请填写协议/地址/密钥并选择模型"),
+            page);
+        banner->setWordWrap(true);
+        banner->setStyleSheet(QStringLiteral(
+            "background:#FFF4E0; border:1px solid #E8C98A; border-radius:10px;"
+            "color:#7A5510; font-size:12px; padding:8px 12px;"));
+        lay->addWidget(banner);
+    }
+
+    // 翻译引擎与语言
     {
         QVBoxLayout* body = addSection(lay, page, QStringLiteral("翻译引擎"));
         auto* form = makeForm();
 
         m_engine = new QComboBox(page);
-        m_engine->addItem(QStringLiteral("本地混元 Hy-MT3（离线大模型，推荐）"), QStringLiteral("local"));
-        m_engine->addItem(QStringLiteral("MyMemory（免密钥，在线）"), QStringLiteral("mymemory"));
-        m_engine->addItem(QStringLiteral("Google 免费接口（需代理可达）"), QStringLiteral("google_free"));
-        m_engine->addItem(QStringLiteral("DeepL（需密钥）"), QStringLiteral("deepl"));
-        m_engine->addItem(QStringLiteral("百度翻译（需密钥，国内稳定）"), QStringLiteral("baidu"));
-        if (int i = m_engine->findData(m_settings->translator); i >= 0)
+        m_engine->addItem(QStringLiteral("本地混元 Hy-MT3（离线）"), QStringLiteral("local"));
+        m_engine->addItem(QStringLiteral("AI 模型"), QStringLiteral("ai"));
+        m_engine->addItem(QStringLiteral("Google 免费"), QStringLiteral("google_free"));
+        m_engine->addItem(QStringLiteral("MyMemory"), QStringLiteral("mymemory"));
+        if (int i = m_engine->findData(m_settings->translator); i >= 0) {
             m_engine->setCurrentIndex(i);
+        } else {
+            m_engine->addItem(
+                QStringLiteral("当前配置值“%1”（无效，不改动将保留）")
+                    .arg(m_settings->translator),
+                m_settings->translator);
+            m_engine->setCurrentIndex(m_engine->count() - 1);
+        }
         form->addRow(QStringLiteral("翻译引擎"), m_engine);
+
+        m_targetLang = new QComboBox(page);
+        fillLangCombo(m_targetLang);
+        if (int i = m_targetLang->findData(m_settings->targetLang); i >= 0)
+            m_targetLang->setCurrentIndex(i);
+        form->addRow(QStringLiteral("目标语言"), m_targetLang);
+
+        m_fallbackLang = new QComboBox(page);
+        fillLangCombo(m_fallbackLang);
+        if (int i = m_fallbackLang->findData(m_settings->fallbackLang); i >= 0)
+            m_fallbackLang->setCurrentIndex(i);
+        form->addRow(QStringLiteral("源语言相同时改译为"), m_fallbackLang);
+        body->addLayout(form);
+
+        connect(m_engine, &QComboBox::currentIndexChanged, this, [this] {
+            applyEngineUi();
+            scheduleSave();
+        });
+        connect(m_targetLang, &QComboBox::currentIndexChanged, this,
+                [this] { scheduleSave(); });
+        connect(m_fallbackLang, &QComboBox::currentIndexChanged, this,
+                [this] { scheduleSave(); });
+    }
+
+    // AI 模型配置（引擎未选 AI 时仍可见可预填，选中时卡片高亮）
+    {
+        QVBoxLayout* body = addSection(lay, page, QStringLiteral("AI 模型"));
+        m_aiCard = body->parentWidget();
+        auto* form = makeForm();
+
+        m_aiProtocol = new QComboBox(page);
+        m_aiProtocol->addItem(QStringLiteral("OpenAI 兼容"), QStringLiteral("openai"));
+        m_aiProtocol->addItem(QStringLiteral("Anthropic"), QStringLiteral("anthropic"));
+        m_aiProtocol->addItem(QStringLiteral("Gemini"), QStringLiteral("gemini"));
+        if (int i = m_aiProtocol->findData(m_settings->aiProtocol); i >= 0)
+            m_aiProtocol->setCurrentIndex(i);
+        m_lastAiProtocol = m_aiProtocol->currentData().toString();
+        form->addRow(QStringLiteral("协议"), m_aiProtocol);
+
+        m_aiBaseUrl = new QLineEdit(m_settings->aiBaseUrl, page);
+        m_aiBaseUrl->setPlaceholderText(aiDefaultBaseUrl(m_lastAiProtocol));
+        form->addRow(QStringLiteral("Base URL"), m_aiBaseUrl);
+
+        m_aiApiKey = new QLineEdit(m_settings->aiApiKey, page);
+        m_aiApiKey->setEchoMode(QLineEdit::Password);
+        m_aiApiKey->setPlaceholderText(QStringLiteral("API Key（本地兼容服务可留空）"));
+        form->addRow(QStringLiteral("API Key"), m_aiApiKey);
+
+        m_aiModel = new QComboBox(page);
+        m_aiModel->setEditable(true);
+        m_aiModel->setInsertPolicy(QComboBox::NoInsert);
+        if (!m_settings->aiModel.trimmed().isEmpty())
+            m_aiModel->addItem(m_settings->aiModel.trimmed());
+        m_aiModel->setCurrentText(m_settings->aiModel);
+        if (m_aiModel->lineEdit())
+            m_aiModel->lineEdit()->setPlaceholderText(
+                QStringLiteral("模型名，可手填或点「获取模型列表」选择"));
+        form->addRow(QStringLiteral("模型"), m_aiModel);
+        body->addLayout(form);
+
+        auto* btnRow = new QHBoxLayout;
+        btnRow->setSpacing(8);
+        m_aiFetchBtn = new QPushButton(QStringLiteral("获取模型列表"), page);
+        m_aiTestBtn = new QPushButton(QStringLiteral("测试连接"), page);
+        btnRow->addWidget(m_aiFetchBtn);
+        btnRow->addWidget(m_aiTestBtn);
+        btnRow->addStretch(1);
+        body->addLayout(btnRow);
+
+        m_aiStatus = new QLabel(page);
+        m_aiStatus->setWordWrap(true);
+        m_aiStatus->setMinimumHeight(16);
+        m_aiStatus->setStyleSheet(QStringLiteral("font-size:12px; background:transparent;"));
+        body->addWidget(m_aiStatus);
+
+        body->addWidget(UiStyle::hint(QStringLiteral(
+            "OpenAI 兼容可接官方接口及各类兼容服务（Base URL 填服务根地址）；"
+            "Anthropic / Gemini 填对应官方或中转地址。密钥只发往上方 Base URL。"), page));
+
+        connect(m_aiProtocol, &QComboBox::currentIndexChanged, this, [this] {
+            const QString protocol = m_aiProtocol->currentData().toString();
+            const QString url = m_aiBaseUrl->text().trimmed();
+            // Base URL 还是上一协议默认值（或为空）时换成新协议默认，手填地址不覆盖
+            if (url.isEmpty() || url == aiDefaultBaseUrl(m_lastAiProtocol)) {
+                const QSignalBlocker blocker(m_aiBaseUrl);
+                m_aiBaseUrl->setText(aiDefaultBaseUrl(protocol));
+            }
+            m_aiBaseUrl->setPlaceholderText(aiDefaultBaseUrl(protocol));
+            m_lastAiProtocol = protocol;
+            scheduleSave();
+        });
+        connect(m_aiBaseUrl, &QLineEdit::editingFinished, this,
+                [this] { scheduleSave(); });
+        connect(m_aiApiKey, &QLineEdit::textChanged, this,
+                [this] { scheduleSave(); });
+        // 仅从列表选中时触发；手填打字会把 index 置 -1，靠 editingFinished 保存，
+        // 避免输入中间态（清空/半截模型名）被防抖落盘或校验恢复
+        connect(m_aiModel, &QComboBox::currentIndexChanged, this,
+                [this](int index) { if (index >= 0) scheduleSave(); });
+        if (m_aiModel->lineEdit())
+            connect(m_aiModel->lineEdit(), &QLineEdit::editingFinished, this,
+                    [this] { scheduleSave(); });
+        connect(m_aiFetchBtn, &QPushButton::clicked, this,
+                &SettingsDialog::fetchAiModels);
+        connect(m_aiTestBtn, &QPushButton::clicked, this,
+                &SettingsDialog::testAiConnection);
+    }
+
+    // 本地混元 Hy-MT3
+    {
+        QVBoxLayout* body = addSection(lay, page, QStringLiteral("本地混元 Hy-MT3（离线）"));
+        auto* form = makeForm();
 
         auto* localRow = new QHBoxLayout;
         localRow->setSpacing(8);
@@ -546,8 +914,15 @@ void SettingsDialog::buildTranslateTab()
             if (file.isEmpty())
                 return;
             const QString rel = QDir(appDir).relativeFilePath(file);
-            m_localModel->setText(!rel.startsWith(QLatin1String("..")) ? rel : file);
+            {
+                const QSignalBlocker blocker(m_localModel);
+                m_localModel->setText(!rel.startsWith(QLatin1String("..")) ? rel : file);
+            }
+            flushSave(); // 浏览选路径立即落盘生效
         });
+        // 路径类输入以编辑完成为准，避免输入中间态被校验恢复
+        connect(m_localModel, &QLineEdit::editingFinished, this,
+                [this] { scheduleSave(); });
 
         m_localThreads = new QSpinBox(page);
         m_localThreads->setRange(0, 32);
@@ -557,59 +932,127 @@ void SettingsDialog::buildTranslateTab()
         m_localThreads->setMaximumWidth(160);
         m_localThreads->setToolTip(QStringLiteral("0 = 自动（CPU 逻辑线程的一半，4~12）"));
         form->addRow(QStringLiteral("推理线程数"), m_localThreads);
-
-        m_targetLang = new QComboBox(page);
-        fillLangCombo(m_targetLang);
-        if (int i = m_targetLang->findData(m_settings->targetLang); i >= 0)
-            m_targetLang->setCurrentIndex(i);
-        form->addRow(QStringLiteral("目标语言"), m_targetLang);
-
-        m_fallbackLang = new QComboBox(page);
-        fillLangCombo(m_fallbackLang);
-        if (int i = m_fallbackLang->findData(m_settings->fallbackLang); i >= 0)
-            m_fallbackLang->setCurrentIndex(i);
-        form->addRow(QStringLiteral("源语言相同时改译为"), m_fallbackLang);
+        connect(m_localThreads, &QSpinBox::valueChanged, this,
+                [this] { scheduleSave(); });
         body->addLayout(form);
+
+        body->addWidget(UiStyle::hint(QStringLiteral(
+            "离线翻译：文本不上传、无额度限制，首次翻译自动启动本地服务（约 1~5 秒）后常驻；"
+            "可换 7B 模型（质量略高、CPU 约慢 3~4 倍）。"), page));
     }
 
-    // 在线引擎密钥
-    {
-        QVBoxLayout* body = addSection(lay, page, QStringLiteral("在线引擎密钥（可选）"));
-        auto* form = makeForm();
+    applyEngineUi();
+    addPage(page, QStringLiteral("翻译"), QStringLiteral("translate"));
+}
 
-        m_deeplKey = new QLineEdit(m_settings->deeplKey, page);
-        m_deeplKey->setEchoMode(QLineEdit::Password);
-        m_deeplKey->setPlaceholderText(QStringLiteral("DeepL-Auth-Key（free 版以 :fx 结尾）"));
-        form->addRow(QStringLiteral("DeepL 密钥"), m_deeplKey);
-
-        m_baiduAppId = new QLineEdit(m_settings->baiduAppId, page);
-        form->addRow(QStringLiteral("百度 App ID"), m_baiduAppId);
-        m_baiduKey = new QLineEdit(m_settings->baiduKey, page);
-        m_baiduKey->setEchoMode(QLineEdit::Password);
-        form->addRow(QStringLiteral("百度密钥"), m_baiduKey);
-        body->addLayout(form);
+// 引擎切换：本地字段仅 local 时可用；AI 卡片在 ai 时高亮，未选时仍可预填
+void SettingsDialog::applyEngineUi()
+{
+    const QString engine = m_engine->currentData().toString();
+    const bool local = engine == QLatin1String("local");
+    m_localModel->setEnabled(local);
+    m_localBrowseBtn->setEnabled(local);
+    m_localThreads->setEnabled(local);
+    if (m_aiCard) {
+        m_aiCard->setStyleSheet(engine == QLatin1String("ai")
+                                    ? QStringLiteral("QFrame#card { background:#FFFFFF; border:1px solid #2E7FA8; border-radius:10px; }")
+                                    : QString());
     }
+}
 
-    auto applyKeys = [this] {
-        const QString p = m_engine->currentData().toString();
-        m_deeplKey->setEnabled(p == QLatin1String("deepl"));
-        m_baiduAppId->setEnabled(p == QLatin1String("baidu"));
-        m_baiduKey->setEnabled(p == QLatin1String("baidu"));
-        const bool local = p == QLatin1String("local");
-        m_localModel->setEnabled(local);
-        m_localBrowseBtn->setEnabled(local);
-        m_localThreads->setEnabled(local);
-    };
-    connect(m_engine, &QComboBox::currentIndexChanged, this, applyKeys);
-    applyKeys();
+namespace {
+// 用当前表单值（含当前代理设置）构造临时 Translator，供获取模型/测试连接
+Translator* makeFormTranslator(SettingsDialog* dialog, const QString& protocol,
+                               const QString& baseUrl, const QString& apiKey,
+                               const QString& model, const QString& localModelPath,
+                               int localThreads, const QString& proxyMode,
+                               const QString& proxyHost, int proxyPort)
+{
+    auto* translator = new Translator(QStringLiteral("ai"), protocol, baseUrl, apiKey,
+                                      model, localModelPath, localThreads, dialog);
+    translator->setProxy(proxyMode, proxyHost, proxyPort);
+    return translator;
+}
+} // namespace
 
-    lay->addWidget(UiStyle::hint(QStringLiteral(
-        "默认使用本地混元 Hy-MT3 离线翻译：文本不上传、无额度限制，由程序目录下 llama\\llama-server.exe 加载 models\\ 中的 GGUF 模型。\n"
-        "首次翻译时自动启动本地服务（约 1~5 秒加载模型），之后保持常驻。\n"
-        "模型路径可改用 models\\Hy-MT3-7B-Q4_K_M.gguf（质量略高，CPU 推理约慢 3~4 倍）。\n"
-        "Google 免费接口在国内不可直接访问，可在「网络」页配置本地代理（如 v2ray/xray 的 10808 端口）后使用。"), page));
-    lay->addStretch(1);
-    addTabPage(page, QStringLiteral("翻译"));
+void SettingsDialog::fetchAiModels()
+{
+    const QString protocol = m_aiProtocol->currentData().toString();
+    QString baseUrl = m_aiBaseUrl->text().trimmed();
+    if (baseUrl.isEmpty())
+        baseUrl = aiDefaultBaseUrl(protocol);
+    const QString currentModel = m_aiModel->currentText().trimmed();
+
+    m_aiFetchBtn->setEnabled(false);
+    m_aiTestBtn->setEnabled(false);
+    m_aiStatus->setStyleSheet(QStringLiteral("color:#6B8591; font-size:12px; background:transparent;"));
+    m_aiStatus->setText(QStringLiteral("正在获取模型列表…"));
+
+    Translator* translator = makeFormTranslator(
+        this, protocol, baseUrl, m_aiApiKey->text().trimmed(), currentModel,
+        m_localModel->text().trimmed(), m_localThreads->value(),
+        m_proxyMode->currentData().toString(), m_proxyHost->text().trimmed(),
+        m_proxyPort->value());
+    QPointer<SettingsDialog> self(this);
+    translator->fetchModels([self, translator, currentModel](
+                                bool ok, const QStringList& models, const QString& error) {
+        translator->deleteLater();
+        if (!self)
+            return;
+        self->m_aiFetchBtn->setEnabled(true);
+        self->m_aiTestBtn->setEnabled(true);
+        if (!ok) {
+            self->m_aiStatus->setStyleSheet(
+                QStringLiteral("color:#C0392B; font-size:12px; background:transparent;"));
+            self->m_aiStatus->setText(QStringLiteral("获取模型列表失败：%1").arg(error));
+            return;
+        }
+        {
+            const QSignalBlocker blocker(self->m_aiModel);
+            self->m_aiModel->clear();
+            self->m_aiModel->addItems(models);
+            self->m_aiModel->setCurrentText(currentModel); // 保留当前选中（不在列表也可手填保留）
+        }
+        self->m_aiStatus->setStyleSheet(
+            QStringLiteral("color:#1E8449; font-size:12px; background:transparent;"));
+        self->m_aiStatus->setText(QStringLiteral("已获取 %1 个模型，可在上方下拉选择。")
+                                      .arg(models.size()));
+        self->scheduleSave();
+    });
+}
+
+void SettingsDialog::testAiConnection()
+{
+    const QString protocol = m_aiProtocol->currentData().toString();
+    QString baseUrl = m_aiBaseUrl->text().trimmed();
+    if (baseUrl.isEmpty())
+        baseUrl = aiDefaultBaseUrl(protocol);
+
+    m_aiFetchBtn->setEnabled(false);
+    m_aiTestBtn->setEnabled(false);
+    m_aiStatus->setStyleSheet(QStringLiteral("color:#6B8591; font-size:12px; background:transparent;"));
+    m_aiStatus->setText(QStringLiteral("正在测试连接…"));
+
+    Translator* translator = makeFormTranslator(
+        this, protocol, baseUrl, m_aiApiKey->text().trimmed(),
+        m_aiModel->currentText().trimmed(), m_localModel->text().trimmed(),
+        m_localThreads->value(), m_proxyMode->currentData().toString(),
+        m_proxyHost->text().trimmed(), m_proxyPort->value());
+    QPointer<SettingsDialog> self(this);
+    translator->testConnection([self, translator](bool ok, const QString& message) {
+        translator->deleteLater();
+        if (!self)
+            return;
+        self->m_aiFetchBtn->setEnabled(true);
+        self->m_aiTestBtn->setEnabled(true);
+        self->m_aiStatus->setStyleSheet(
+            ok ? QStringLiteral("color:#1E8449; font-size:12px; background:transparent;")
+               : QStringLiteral("color:#C0392B; font-size:12px; background:transparent;"));
+        self->m_aiStatus->setText(ok ? (message.isEmpty()
+                                            ? QStringLiteral("连接成功。")
+                                            : QStringLiteral("连接成功：%1").arg(message))
+                                     : QStringLiteral("连接失败：%1").arg(message));
+    });
 }
 
 // ---------------------------------------------------------------- 网络
@@ -617,8 +1060,9 @@ void SettingsDialog::buildNetworkTab()
 {
     auto* page = new QWidget(this);
     auto* lay = new QVBoxLayout(page);
-    lay->setContentsMargins(0, 10, 0, 0);
-    lay->setSpacing(12);
+    lay->setContentsMargins(2, 2, 6, 2);
+    lay->setSpacing(10);
+    addPageStatus(lay, page);
 
     QVBoxLayout* body = addSection(lay, page, QStringLiteral("代理"));
     auto* form = makeForm();
@@ -647,14 +1091,31 @@ void SettingsDialog::buildNetworkTab()
         m_proxyHost->setEnabled(manual);
         m_proxyPort->setEnabled(manual);
     };
-    connect(m_proxyMode, &QComboBox::currentIndexChanged, this, applyEnabled);
+    connect(m_proxyMode, &QComboBox::currentIndexChanged, this, [this, applyEnabled] {
+        applyEnabled();
+        scheduleSave();
+    });
     applyEnabled();
+    connect(m_proxyHost, &QLineEdit::editingFinished, this,
+            [this] { scheduleSave(); });
+    connect(m_proxyPort, &QSpinBox::valueChanged, this,
+            [this] { scheduleSave(); });
 
-    lay->addWidget(UiStyle::hint(QStringLiteral(
-        "本地 v2ray/xray 一般为 SOCKS5 127.0.0.1:10808；Clash 常见 HTTP 7890。\n"
-        "配置代理后可将翻译引擎切换为 Google 免费接口；本地混元 Hy-MT3 不走代理。"), page));
-    lay->addStretch(1);
-    addTabPage(page, QStringLiteral("网络"));
+    {
+        QVBoxLayout* body2 = addSection(lay, page, QStringLiteral("当前状态与说明"));
+        m_statusProxyMode = addStatusRow(body2, page, QStringLiteral("当前模式"),
+                     m_settings->proxyMode == QLatin1String("system") ? QStringLiteral("跟随系统代理")
+                     : m_settings->proxyMode == QLatin1String("socks5") ? QStringLiteral("SOCKS5 代理")
+                     : m_settings->proxyMode == QLatin1String("http") ? QStringLiteral("HTTP 代理")
+                                                                        : QStringLiteral("不使用代理"));
+        m_statusProxyAddr = addStatusRow(body2, page, QStringLiteral("代理地址"),
+                     QStringLiteral("%1:%2").arg(m_settings->proxyHost).arg(m_settings->proxyPort));
+        body2->addWidget(UiStyle::hint(QStringLiteral(
+            "本地 v2ray/xray 一般为 SOCKS5 127.0.0.1:10808；Clash 常见 HTTP 7890。\n"
+            "配置代理后可将翻译引擎切换为 Google 免费接口；本地混元 Hy-MT3 与 OCR 均为离线，不走代理，"
+            "密钥只发往对应引擎的官方接口。"), page));
+    }
+    addPage(page, QStringLiteral("网络"), QStringLiteral("network"));
 }
 
 // ---------------------------------------------------------------- 保存
@@ -662,9 +1123,119 @@ void SettingsDialog::buildSaveTab()
 {
     auto* page = new QWidget(this);
     auto* lay = new QVBoxLayout(page);
-    lay->setContentsMargins(0, 10, 0, 0);
-    lay->setSpacing(12);
+    lay->setContentsMargins(2, 2, 6, 2);
+    lay->setSpacing(10);
+    addPageStatus(lay, page);
 
+    // ---- 截图方式：延时 / 静默 ----
+    {
+        QVBoxLayout* body = addSection(lay, page, QStringLiteral("截图方式"));
+        auto* form = makeForm();
+
+        m_captureDelay = new QComboBox(page);
+        m_captureDelay->addItem(QStringLiteral("立即截图"), 0);
+        m_captureDelay->addItem(QStringLiteral("延时 3 秒"), 3);
+        m_captureDelay->addItem(QStringLiteral("延时 5 秒"), 5);
+        m_captureDelay->addItem(QStringLiteral("延时 10 秒"), 10);
+        if (int i = m_captureDelay->findData(m_settings->captureDelaySec); i >= 0)
+            m_captureDelay->setCurrentIndex(i);
+        m_captureDelay->setToolTip(QStringLiteral(
+            "触发截图后先显示倒计时浮层再进入框选，方便先打开菜单、悬停或切换窗口；"
+            "倒计时期间按 Esc 取消。"));
+        form->addRow(QStringLiteral("延时截图"), m_captureDelay);
+        body->addLayout(form);
+
+        m_silentCapture = new QCheckBox(
+            QStringLiteral("静默截图（触发即全屏截图存文件，不打开框选界面）"), page);
+        m_silentCapture->setChecked(m_settings->silentCapture);
+        m_silentCapture->setToolTip(QStringLiteral(
+            "开启后截图热键 / 托盘截图直接截取鼠标所在屏幕全屏并保存，"
+            "保存位置经托盘提示；与延时截图可叠加（先倒计时再静默保存）。"));
+        body->addWidget(m_silentCapture);
+
+        auto* silentForm = makeForm();
+        auto* silentRow = new QHBoxLayout;
+        silentRow->setSpacing(8);
+        m_silentDir = new QLineEdit(m_settings->silentCaptureDir, page);
+        m_silentDir->setPlaceholderText(QStringLiteral("留空跟随下方保存目录"));
+        m_silentBrowseBtn = new QPushButton(QStringLiteral("浏览…"), page);
+        silentRow->addWidget(m_silentDir, 1);
+        silentRow->addWidget(m_silentBrowseBtn);
+        silentForm->addRow(QStringLiteral("静默保存目录"), silentRow);
+        body->addLayout(silentForm);
+        auto syncSilentEnabled = [this] {
+            const bool on = m_silentCapture->isChecked();
+            m_silentDir->setEnabled(on);
+            m_silentBrowseBtn->setEnabled(on);
+        };
+        syncSilentEnabled();
+        connect(m_silentCapture, &QCheckBox::toggled, this,
+                [this, syncSilentEnabled] { syncSilentEnabled(); scheduleSave(); });
+        connect(m_silentBrowseBtn, &QPushButton::clicked, this, [this] {
+            const QString d = QFileDialog::getExistingDirectory(
+                this, QStringLiteral("选择静默截图保存目录"),
+                m_silentDir->text().isEmpty() ? m_settings->resolvedSilentCaptureDir()
+                                             : m_silentDir->text());
+            if (d.isEmpty())
+                return;
+            {
+                const QSignalBlocker blocker(m_silentDir);
+                m_silentDir->setText(d);
+            }
+            flushSave(); // 浏览选路径立即落盘生效
+        });
+        connect(m_silentDir, &QLineEdit::editingFinished, this,
+                [this] { scheduleSave(); });
+        connect(m_captureDelay, &QComboBox::currentIndexChanged, this,
+                [this] { scheduleSave(); });
+    }
+
+    // ---- 截图后动作链（多选）----
+    {
+        QVBoxLayout* body = addSection(lay, page, QStringLiteral("截图后动作链"));
+        m_actionCopy = new QCheckBox(QStringLiteral("自动复制到剪贴板"), page);
+        m_actionCopy->setChecked(m_settings->captureActionCopy);
+        m_actionOcr = new QCheckBox(QStringLiteral("自动 OCR 识别文字（结果进精灵小窗）"), page);
+        m_actionOcr->setChecked(m_settings->captureActionOcr);
+        m_actionPin = new QCheckBox(QStringLiteral("自动贴图到桌面"), page);
+        m_actionPin->setChecked(m_settings->captureActionPin);
+        m_actionSave = new QCheckBox(QStringLiteral("自动存文件到保存目录"), page);
+        m_actionSave->setChecked(m_settings->captureActionSave);
+        for (QCheckBox* box : {m_actionCopy, m_actionOcr, m_actionPin, m_actionSave}) {
+            body->addWidget(box);
+            connect(box, &QCheckBox::toggled, this, [this] { scheduleSave(); });
+        }
+        body->addWidget(UiStyle::hint(QStringLiteral(
+            "可多选组合（如复制 + 存文件）；全部关闭时保持原有行为，截图后在工具栏手动选择。"
+            "静默截图本身已存文件，不再重复执行动作链中的存文件。"), page));
+    }
+
+    // ---- 历史与术语 ----
+    {
+        QVBoxLayout* body = addSection(lay, page, QStringLiteral("历史与术语"));
+        auto* form = makeForm();
+        m_historyLimit = new QSpinBox(page);
+        m_historyLimit->setRange(5, 500);
+        m_historyLimit->setSingleStep(5);
+        m_historyLimit->setSuffix(QStringLiteral(" 条"));
+        m_historyLimit->setValue(m_settings->historyLimit);
+        m_historyLimit->setToolTip(QStringLiteral(
+            "精灵小窗 OCR / 翻译历史等记录保留条数上限，超出后丢弃最旧的。"));
+        form->addRow(QStringLiteral("历史上限"), m_historyLimit);
+        body->addLayout(form);
+        connect(m_historyLimit, &QSpinBox::valueChanged, this,
+                [this] { scheduleSave(); });
+
+        m_glossary = new QCheckBox(QStringLiteral("启用术语表"), page);
+        m_glossary->setChecked(m_settings->glossaryEnabled);
+        m_glossary->setToolTip(QStringLiteral(
+            "开启后翻译按术语表统一专有名词译法：术语清单注入 AI/本地模型提示，"
+            "译文后强制替换残留源术语。术语表在文字翻译窗口的「术语表」按钮编辑。"));
+        body->addWidget(m_glossary);
+        connect(m_glossary, &QCheckBox::toggled, this, [this] { scheduleSave(); });
+    }
+
+    // ---- 保存目录 ----
     QVBoxLayout* body = addSection(lay, page, QStringLiteral("截图保存"));
     auto* form = makeForm();
     auto* dirRow = new QHBoxLayout;
@@ -681,24 +1252,100 @@ void SettingsDialog::buildSaveTab()
                                                             m_saveDir->text().isEmpty()
                                                                 ? m_settings->resolvedSaveDir()
                                                                 : m_saveDir->text());
-        if (!d.isEmpty())
+        if (d.isEmpty())
+            return;
+        {
+            const QSignalBlocker blocker(m_saveDir);
             m_saveDir->setText(d);
+        }
+        flushSave(); // 浏览选路径立即落盘生效
     });
+    connect(m_saveDir, &QLineEdit::editingFinished, this,
+            [this] { scheduleSave(); });
 
-    lay->addWidget(UiStyle::hint(QStringLiteral(
-        "保存格式支持 PNG / JPG / BMP / WebP，按保存对话框中选择的扩展名决定。"), page));
-    lay->addStretch(1);
-    addTabPage(page, QStringLiteral("保存"));
+    {
+        QVBoxLayout* body2 = addSection(lay, page, QStringLiteral("当前状态与说明"));
+        m_statusSaveDir = addStatusRow(body2, page, QStringLiteral("实际目录"),
+                     QDir::toNativeSeparators(m_settings->resolvedSaveDir()));
+        m_statusCapture = addStatusRow(body2, page, QStringLiteral("截图方式"),
+                                       QString());
+        addStatusRow(body2, page, QStringLiteral("支持格式"), QStringLiteral("PNG / JPG / BMP / WebP"));
+        body2->addWidget(UiStyle::hint(QStringLiteral(
+            "保存格式按保存对话框中选择的扩展名决定；目录留空时使用系统「图片/SnapTrans」，"
+            "不存在会自动创建。标注后的成品图与原图裁剪都会存到这里选定的目录。"), page));
+    }
+    refreshStatusCards(); // 填入截图方式摘要（其余状态行控件已建或为空指针安全）
+    addPage(page, QStringLiteral("截图保存"), QStringLiteral("camera"));
 }
 
-// ---------------------------------------------------------------- 保存
+void SettingsDialog::buildCloudTab()
+{
+    auto* page = new QWidget(this);
+    auto* lay = new QVBoxLayout(page);
+    lay->setContentsMargins(2, 2, 6, 2);
+    lay->setSpacing(10);
+    addPageStatus(lay, page);
+
+    m_cloudCard = new CloudSyncCard(page);
+    m_cloudCard->setSettings(m_settings->cloudSync);
+    m_cloudCard->setProxy(SyncEngine::proxyFromSettings(
+        m_settings->proxyMode, m_settings->proxyHost, m_settings->proxyPort));
+    lay->addWidget(m_cloudCard);
+    lay->addWidget(UiStyle::hint(
+        QStringLiteral("同步内容：生词本与历史索引按条目合并（删除有墓碑，不会复活），"
+                       "术语表与配置文件整文件新者胜、冲突时败方另存备份。"
+                       "历史只同步索引，截图图片本身不跨设备。"
+                       "修改自动保存；自动同步按间隔在后台执行。"),
+        page));
+    lay->addStretch(1);
+
+    connect(m_cloudCard, &CloudSyncCard::settingsChanged, this,
+            [this](const CloudSyncSettings&) { scheduleSave(); });
+    connect(m_cloudCard, &CloudSyncCard::syncRequested, this,
+            [this](const CloudSyncSettings&) {
+                flushSave(); // 先落盘，总控用已保存的设置为准
+                emit cloudSyncRequested(m_settings->cloudSync);
+            });
+    addPage(page, QStringLiteral("云同步"), QStringLiteral("sync"));
+}
+
+void SettingsDialog::showCloudSyncPage()
+{
+    showPage(6);
+}
+
+void SettingsDialog::setCloudSyncStatus(const QDateTime& at, const QString& status,
+                                        bool syncing)
+{
+    if (!m_cloudCard)
+        return;
+    if (at.isValid() || !status.isEmpty())
+        m_cloudCard->setLastSync(at, status);
+    m_cloudCard->setSyncing(syncing);
+    if (!syncing && !status.isEmpty())
+        m_cloudCard->setStatus(status, status.contains(QStringLiteral("失败")));
+}
+
+// ---------------------------------------------------------------- 自动保存
 namespace {
 // 标签页下标：常规 0 / 快捷键 1 / OCR 2 / 翻译 3 / 网络 4 / 保存 5
+constexpr int kTabGeneral = 0;
 constexpr int kTabHotkey = 1;
 constexpr int kTabTranslate = 3;
 constexpr int kTabNetwork = 4;
 constexpr int kTabSave = 5;
+constexpr int kTabCloud = 6;
 } // namespace
+
+CloudSyncSettings SettingsDialog::cloudSettingsNormalized() const
+{
+    // lastSync 由同步引擎回写，不算用户改动：比较/合并时以快照为准，
+    // 避免对话框打开期间的同步结果被旧卡片值冲掉。
+    CloudSyncSettings s = m_cloudCard ? m_cloudCard->settings() : m_initial.cloudSync;
+    s.lastSyncAt = m_initial.cloudSync.lastSyncAt;
+    s.lastSyncStatus = m_initial.cloudSync.lastSyncStatus;
+    return s;
+}
 
 bool SettingsDialog::isDirty() const
 {
@@ -713,9 +1360,10 @@ bool SettingsDialog::isDirty() const
         || key(m_ocrKeyBtn) != m_initial.hotkeyOcrClipboard
         || m_ocrModel->currentData().toString() != m_initial.ocrModel
         || m_engine->currentData().toString() != m_initial.translator
-        || m_deeplKey->text().trimmed() != m_initial.deeplKey
-        || m_baiduAppId->text().trimmed() != m_initial.baiduAppId
-        || m_baiduKey->text().trimmed() != m_initial.baiduKey
+        || m_aiProtocol->currentData().toString() != m_initial.aiProtocol
+        || m_aiBaseUrl->text().trimmed() != m_initial.aiBaseUrl
+        || m_aiApiKey->text().trimmed() != m_initial.aiApiKey
+        || m_aiModel->currentText().trimmed() != m_initial.aiModel
         || m_localModel->text().trimmed() != m_initial.localModelPath
         || m_localThreads->value() != m_initial.localThreads
         || m_targetLang->currentData().toString() != m_initial.targetLang
@@ -723,84 +1371,221 @@ bool SettingsDialog::isDirty() const
         || m_proxyMode->currentData().toString() != m_initial.proxyMode
         || m_proxyHost->text().trimmed() != m_initial.proxyHost
         || m_proxyPort->value() != m_initial.proxyPort
-        || m_saveDir->text().trimmed() != m_initial.saveDir;
+        || m_captureDelay->currentData().toInt() != m_initial.captureDelaySec
+        || m_silentCapture->isChecked() != m_initial.silentCapture
+        || m_silentDir->text().trimmed() != m_initial.silentCaptureDir
+        || m_actionCopy->isChecked() != m_initial.captureActionCopy
+        || m_actionOcr->isChecked() != m_initial.captureActionOcr
+        || m_actionPin->isChecked() != m_initial.captureActionPin
+        || m_actionSave->isChecked() != m_initial.captureActionSave
+        || m_historyLimit->value() != m_initial.historyLimit
+        || m_glossary->isChecked() != m_initial.glossaryEnabled
+        || m_saveDir->text().trimmed() != m_initial.saveDir
+        || cloudSettingsNormalized() != m_initial.cloudSync;
 }
 
-bool SettingsDialog::save()
+void SettingsDialog::refreshStatusCards()
 {
-    auto fail = [this](int tab, QWidget* focus, const QString& message) {
-        m_tabs->setCurrentIndex(tab);
-        QMessageBox::warning(this, QStringLiteral("设置未保存"), message);
-        if (focus)
-            focus->setFocus(Qt::OtherFocusReason);
-        return false;
+    if (m_statusOcr)
+        m_statusOcr->setText(m_settings->ocrModel == QLatin1String("tiny")
+                                 ? QStringLiteral("Tiny（最快）")
+                             : m_settings->ocrModel == QLatin1String("medium")
+                                 ? QStringLiteral("Medium（精度优先）")
+                                 : QStringLiteral("Small（均衡，默认）"));
+    if (m_statusEngine)
+        m_statusEngine->setText(engineDisplayName(m_settings->translator, m_settings->aiModel));
+    if (m_statusProxyMode)
+        m_statusProxyMode->setText(m_settings->proxyMode == QLatin1String("system")
+                                       ? QStringLiteral("跟随系统代理")
+                                   : m_settings->proxyMode == QLatin1String("socks5")
+                                       ? QStringLiteral("SOCKS5 代理")
+                                   : m_settings->proxyMode == QLatin1String("http")
+                                       ? QStringLiteral("HTTP 代理")
+                                       : QStringLiteral("不使用代理"));
+    if (m_statusProxyAddr)
+        m_statusProxyAddr->setText(QStringLiteral("%1:%2")
+                                       .arg(m_settings->proxyHost)
+                                       .arg(m_settings->proxyPort));
+    if (m_statusSaveDir)
+        m_statusSaveDir->setText(QDir::toNativeSeparators(m_settings->resolvedSaveDir()));
+    if (m_statusCapture) {
+        QStringList parts;
+        parts << (m_settings->captureDelaySec > 0
+                      ? QStringLiteral("延时 %1 秒").arg(m_settings->captureDelaySec)
+                      : QStringLiteral("立即截图"));
+        if (m_settings->silentCapture)
+            parts << QStringLiteral("静默存文件（%1）")
+                         .arg(QDir::toNativeSeparators(
+                             m_settings->resolvedSilentCaptureDir()));
+        QStringList actions;
+        if (m_settings->captureActionCopy) actions << QStringLiteral("复制");
+        if (m_settings->captureActionOcr) actions << QStringLiteral("OCR");
+        if (m_settings->captureActionPin) actions << QStringLiteral("贴图");
+        if (m_settings->captureActionSave) actions << QStringLiteral("存文件");
+        parts << (actions.isEmpty() ? QStringLiteral("动作链未启用")
+                                    : QStringLiteral("动作链：%1")
+                                          .arg(actions.join(QStringLiteral(" + "))));
+        parts << QStringLiteral("历史上限 %1 条").arg(m_settings->historyLimit);
+        m_statusCapture->setText(parts.join(QStringLiteral(" · ")));
+    }
+}
+
+// 校验 + 合并 + 写入。校验失败的单项不落盘、控件恢复原值、对应页红字提示，
+// 其余改动照常保存；与本次改动无关的既存问题（手改配置带入）只提醒不拦截。
+// 仅写盘失败返回 false。
+bool SettingsDialog::commitSave()
+{
+    if (!isDirty())
+        return true;
+
+    int errorPage = -1;
+    QString errorText;
+    int warningPage = -1;
+    QString warningText;
+    auto noteError = [&](int page, const QString& text) {
+        if (errorPage < 0) {
+            errorPage = page;
+            errorText = text;
+        }
+    };
+    auto noteWarning = [&](int page, const QString& text) {
+        if (warningPage < 0) {
+            warningPage = page;
+            warningText = text;
+        }
+    };
+    auto revertCombo = [](QComboBox* combo, const QString& value) {
+        const QSignalBlocker blocker(combo);
+        if (int i = combo->findData(value); i >= 0)
+            combo->setCurrentIndex(i);
+    };
+    auto revertEdit = [](QLineEdit* edit, const QString& value) {
+        const QSignalBlocker blocker(edit);
+        edit->setText(value);
     };
 
-    // ---- 校验：热键重复（录制时已查重，这里兜底手改配置带入的重复）----
+    // ---- 校验：热键重复（录制时已查重，这里兜底恢复默认/手改带入）----
     const QList<QPair<QString, QPushButton*>> keyButtons = {
         {QStringLiteral("截图"), m_snipKeyBtn},
         {QStringLiteral("文字翻译窗口"), m_textKeyBtn},
         {QStringLiteral("OCR 提取剪贴板图片"), m_ocrKeyBtn},
         {QStringLiteral("剪贴板贴图"), m_pinKeyBtn},
     };
+    const QStringList initialKeys = {m_initial.hotkeySnip, m_initial.hotkeyTextTrans,
+                                     m_initial.hotkeyOcrClipboard, m_initial.hotkeyPinClipboard};
     for (int i = 0; i < keyButtons.size(); ++i) {
-        const QString a = static_cast<KeyCaptureButton*>(keyButtons.at(i).second)->value();
-        if (a.isEmpty())
-            continue;
         for (int j = i + 1; j < keyButtons.size(); ++j) {
-            const QString b = static_cast<KeyCaptureButton*>(keyButtons.at(j).second)->value();
-            if (a.compare(b, Qt::CaseInsensitive) == 0)
-                return fail(kTabHotkey, keyButtons.at(j).second,
-                            QStringLiteral("“%1”与“%2”热键重复（%3），请改其中一个。")
-                                .arg(keyButtons.at(i).first, keyButtons.at(j).first, a));
+            auto* a = static_cast<KeyCaptureButton*>(keyButtons.at(i).second);
+            auto* b = static_cast<KeyCaptureButton*>(keyButtons.at(j).second);
+            if (a->value().isEmpty()
+                || a->value().compare(b->value(), Qt::CaseInsensitive) != 0)
+                continue;
+            // 恢复本次改动的那一项；两项都是既存值则不拦截无关保存
+            if (b->value() != initialKeys.at(j))
+                b->setValue(initialKeys.at(j));
+            else if (a->value() != initialKeys.at(i))
+                a->setValue(initialKeys.at(i));
+            else
+                continue;
+            noteError(kTabHotkey,
+                      QStringLiteral("“%1”与“%2”热键重复，已恢复原值，请改其中一个。")
+                          .arg(keyButtons.at(i).first, keyButtons.at(j).first));
         }
     }
 
-    // ---- 校验：引擎密钥必填 / 本地模型路径存在 ----
-    const QString engine = m_engine->currentData().toString();
-    if (engine == QLatin1String("deepl") && m_deeplKey->text().trimmed().isEmpty())
-        return fail(kTabTranslate, m_deeplKey,
-                    QStringLiteral("翻译引擎为 DeepL 时必须填写 DeepL 密钥。"));
-    if (engine == QLatin1String("baidu")) {
-        if (m_baiduAppId->text().trimmed().isEmpty())
-            return fail(kTabTranslate, m_baiduAppId,
-                        QStringLiteral("翻译引擎为百度翻译时必须填写百度 App ID。"));
-        if (m_baiduKey->text().trimmed().isEmpty())
-            return fail(kTabTranslate, m_baiduKey,
-                        QStringLiteral("翻译引擎为百度翻译时必须填写百度密钥。"));
+    // ---- 校验：AI 模型必填 / Base URL 合法 ----
+    QString engine = m_engine->currentData().toString();
+    const bool engineChanged = engine != m_initial.translator;
+    if (engine == QLatin1String("ai") && m_aiModel->currentText().trimmed().isEmpty()) {
+        if (engineChanged) {
+            revertCombo(m_engine, m_initial.translator);
+            engine = m_initial.translator;
+            applyEngineUi();
+            noteError(kTabTranslate,
+                      QStringLiteral("切换到 AI 模型前请先在下方填写或选择模型，引擎已恢复原值。"));
+        } else if (!m_initial.aiModel.trimmed().isEmpty()) {
+            const QSignalBlocker blocker(m_aiModel);
+            m_aiModel->setCurrentText(m_initial.aiModel);
+            noteError(kTabTranslate,
+                      QStringLiteral("AI 模型不能为空，已恢复原值。"));
+        } else {
+            noteWarning(kTabTranslate,
+                        QStringLiteral("设置已保存，但 AI 模型尚未填写，翻译暂不可用。"));
+        }
     }
+    {
+        const QString baseUrl = m_aiBaseUrl->text().trimmed();
+        if (baseUrl != m_initial.aiBaseUrl) {
+            if (baseUrl.isEmpty()) {
+                revertEdit(m_aiBaseUrl, m_initial.aiBaseUrl);
+                noteError(kTabTranslate,
+                          QStringLiteral("Base URL 不能为空，已恢复原值。"));
+            } else if (!baseUrl.startsWith(QLatin1String("http://"))
+                       && !baseUrl.startsWith(QLatin1String("https://"))) {
+                revertEdit(m_aiBaseUrl, m_initial.aiBaseUrl);
+                noteError(kTabTranslate,
+                          QStringLiteral("Base URL 须以 http:// 或 https:// 开头，已恢复原值：%1")
+                              .arg(baseUrl));
+            }
+        }
+    }
+
+    // ---- 校验：本地模型路径存在 ----
     if (engine == QLatin1String("local")) {
         const QString configured = m_localModel->text().trimmed();
         const QString resolved = LocalServer::resolveModelPath(
             configured.isEmpty() ? LocalServer::defaultModelName() : configured);
         if (!QFileInfo::exists(resolved)) {
-            if (!configured.isEmpty())
-                return fail(kTabTranslate, m_localModel,
-                            QStringLiteral("本地模型文件不存在：\n%1\n请修正路径或改用在线引擎。")
+            if (!configured.isEmpty() && configured != m_initial.localModelPath) {
+                revertEdit(m_localModel, m_initial.localModelPath);
+                noteError(kTabTranslate,
+                          QStringLiteral("本地模型文件不存在，已恢复原路径：%1")
+                              .arg(QDir::toNativeSeparators(resolved)));
+            } else if (!configured.isEmpty() && engineChanged) {
+                revertCombo(m_engine, m_initial.translator);
+                engine = m_initial.translator;
+                applyEngineUi();
+                noteError(kTabTranslate,
+                          QStringLiteral("本地模型文件不存在，引擎已恢复原值：%1")
+                              .arg(QDir::toNativeSeparators(resolved)));
+            } else {
+                // 默认模型未放置或既存路径失效：保存照常，明确提醒本地翻译暂不可用
+                noteWarning(kTabTranslate,
+                            QStringLiteral("设置已保存，但本地模型未找到（%1），本地翻译暂不可用。")
                                 .arg(QDir::toNativeSeparators(resolved)));
-            // 默认模型未放置：允许保存其它设置，但明确提醒本地翻译暂不可用
-            m_tabs->setCurrentIndex(kTabTranslate);
-            const auto choice = QMessageBox::question(
-                this, QStringLiteral("本地模型未找到"),
-                QStringLiteral("默认本地模型不存在：\n%1\n本地翻译将不可用。"
-                               "仍要保存设置吗？")
-                    .arg(QDir::toNativeSeparators(resolved)),
-                QMessageBox::Save | QMessageBox::Cancel, QMessageBox::Cancel);
-            if (choice != QMessageBox::Save)
-                return false;
+            }
         }
     }
 
     // ---- 校验：代理主机 / 保存目录 ----
     const QString proxyMode = m_proxyMode->currentData().toString();
     if ((proxyMode == QLatin1String("socks5") || proxyMode == QLatin1String("http"))
-        && m_proxyHost->text().trimmed().isEmpty())
-        return fail(kTabNetwork, m_proxyHost, QStringLiteral("手动代理必须填写主机。"));
+        && m_proxyHost->text().trimmed().isEmpty()) {
+        if (m_proxyHost->text().trimmed() != m_initial.proxyHost) {
+            revertEdit(m_proxyHost, m_initial.proxyHost);
+            noteError(kTabNetwork, QStringLiteral("手动代理必须填写主机，已恢复原值。"));
+        } else if (proxyMode != m_initial.proxyMode) {
+            revertCombo(m_proxyMode, m_initial.proxyMode);
+            noteError(kTabNetwork,
+                      QStringLiteral("手动代理必须填写主机，代理模式已恢复原值。"));
+        }
+    }
     const QString saveDir = m_saveDir->text().trimmed();
-    if (!saveDir.isEmpty() && !QFileInfo(saveDir).isDir() && !QDir().mkpath(saveDir))
-        return fail(kTabSave, m_saveDir,
-                    QStringLiteral("保存目录不存在且无法创建：\n%1")
-                        .arg(QDir::toNativeSeparators(saveDir)));
+    if (saveDir != m_initial.saveDir && !saveDir.isEmpty()
+        && !QFileInfo(saveDir).isDir() && !QDir().mkpath(saveDir)) {
+        revertEdit(m_saveDir, m_initial.saveDir);
+        noteError(kTabSave,
+                  QStringLiteral("保存目录不存在且无法创建，已恢复原值：%1")
+                      .arg(QDir::toNativeSeparators(saveDir)));
+    }
+    const QString silentDir = m_silentDir->text().trimmed();
+    if (silentDir != m_initial.silentCaptureDir && !silentDir.isEmpty()
+        && !QFileInfo(silentDir).isDir() && !QDir().mkpath(silentDir)) {
+        revertEdit(m_silentDir, m_initial.silentCaptureDir);
+        noteError(kTabSave,
+                  QStringLiteral("静默截图目录不存在且无法创建，已恢复原值：%1")
+                      .arg(QDir::toNativeSeparators(silentDir)));
+    }
 
     // ---- 合并：重读磁盘配置，只覆盖本对话框改动过的字段 ----
     AppSettings merged;
@@ -822,31 +1607,75 @@ bool SettingsDialog::save()
     apply(merged.hotkeyOcrClipboard, static_cast<KeyCaptureButton*>(m_ocrKeyBtn)->value(),
           m_initial.hotkeyOcrClipboard);
     apply(merged.ocrModel, m_ocrModel->currentData().toString(), m_initial.ocrModel);
-    apply(merged.translator, engine, m_initial.translator);
-    apply(merged.deeplKey, m_deeplKey->text().trimmed(), m_initial.deeplKey);
-    apply(merged.baiduAppId, m_baiduAppId->text().trimmed(), m_initial.baiduAppId);
-    apply(merged.baiduKey, m_baiduKey->text().trimmed(), m_initial.baiduKey);
+    apply(merged.translator, m_engine->currentData().toString(), m_initial.translator);
+    apply(merged.aiProtocol, m_aiProtocol->currentData().toString(), m_initial.aiProtocol);
+    apply(merged.aiBaseUrl, m_aiBaseUrl->text().trimmed(), m_initial.aiBaseUrl);
+    apply(merged.aiApiKey, m_aiApiKey->text().trimmed(), m_initial.aiApiKey);
+    apply(merged.aiModel, m_aiModel->currentText().trimmed(), m_initial.aiModel);
     {
         QString model = m_localModel->text().trimmed();
-        if (model.isEmpty())
+        if (model.isEmpty()) {
             model = LocalServer::defaultModelName();
+            revertEdit(m_localModel, model); // 控件与落盘值一致，避免反复判脏
+        }
         apply(merged.localModelPath, model, m_initial.localModelPath);
     }
     apply(merged.localThreads, m_localThreads->value(), m_initial.localThreads);
     apply(merged.targetLang, m_targetLang->currentData().toString(), m_initial.targetLang);
     apply(merged.fallbackLang, m_fallbackLang->currentData().toString(), m_initial.fallbackLang);
-    apply(merged.proxyMode, proxyMode, m_initial.proxyMode);
+    apply(merged.proxyMode, m_proxyMode->currentData().toString(), m_initial.proxyMode);
     apply(merged.proxyHost, m_proxyHost->text().trimmed(), m_initial.proxyHost);
     apply(merged.proxyPort, m_proxyPort->value(), m_initial.proxyPort);
-    apply(merged.saveDir, saveDir, m_initial.saveDir);
+    apply(merged.captureDelaySec, m_captureDelay->currentData().toInt(),
+          m_initial.captureDelaySec);
+    apply(merged.silentCapture, m_silentCapture->isChecked(), m_initial.silentCapture);
+    apply(merged.silentCaptureDir, m_silentDir->text().trimmed(),
+          m_initial.silentCaptureDir);
+    apply(merged.captureActionCopy, m_actionCopy->isChecked(), m_initial.captureActionCopy);
+    apply(merged.captureActionOcr, m_actionOcr->isChecked(), m_initial.captureActionOcr);
+    apply(merged.captureActionPin, m_actionPin->isChecked(), m_initial.captureActionPin);
+    apply(merged.captureActionSave, m_actionSave->isChecked(), m_initial.captureActionSave);
+    apply(merged.historyLimit, m_historyLimit->value(), m_initial.historyLimit);
+    apply(merged.glossaryEnabled, m_glossary->isChecked(), m_initial.glossaryEnabled);
+    apply(merged.saveDir, m_saveDir->text().trimmed(), m_initial.saveDir);
+    {
+        CloudSyncSettings cloud = cloudSettingsNormalized();
+        if (cloud != m_initial.cloudSync) {
+            // 保留磁盘上最新的 lastSync（可能刚被同步引擎回写）
+            cloud.lastSyncAt = merged.cloudSync.lastSyncAt;
+            cloud.lastSyncStatus = merged.cloudSync.lastSyncStatus;
+            merged.cloudSync = cloud;
+            if (cloud.enabled && !cloud.validationError().isEmpty())
+                noteWarning(kTabCloud,
+                            QStringLiteral("云同步设置已保存，但尚不可用：%1")
+                                .arg(cloud.validationError()));
+        }
+    }
 
     QString error;
     if (!merged.sync(&error)) {
-        QMessageBox::warning(this, QStringLiteral("设置未保存"),
-                             QStringLiteral("写入配置失败：%1").arg(error));
+        // 控件保留新值、快照不更新，下一次改动/关窗会重试落盘
+        showStatus(m_pages->currentIndex(),
+                   QStringLiteral("写入配置失败：%1").arg(error), true);
         return false;
     }
     *m_settings = merged;
     m_initial = merged;
+    if (m_cloudCard) {
+        m_cloudCard->setProxy(SyncEngine::proxyFromSettings(
+            merged.proxyMode, merged.proxyHost, merged.proxyPort));
+        m_cloudCard->setLastSync(merged.cloudSync.lastSyncAt,
+                                 merged.cloudSync.lastSyncStatus);
+    }
+    refreshStatusCards();
+    emit settingsChanged(); // 总控据此重载热键/OCR/自启/代理/精灵，与原保存生效路径一致
+
+    if (errorPage >= 0)
+        showStatus(errorPage, errorText, true);
+    else if (warningPage >= 0)
+        showStatus(warningPage, warningText, true);
+    else
+        showStatus(m_pages->currentIndex(), QStringLiteral("已保存"), false);
+    Q_UNUSED(kTabGeneral);
     return true;
 }

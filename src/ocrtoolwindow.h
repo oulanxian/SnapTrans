@@ -6,6 +6,8 @@ class QLabel;
 class QMimeData;
 class QPlainTextEdit;
 class QPushButton;
+class AppSettings;
+class VocabStore;
 
 // 独立 OCR 文字提取窗口（只负责“图片 → 文字”，不包含翻译功能）：
 // 支持剪贴板图片（Ctrl+V / 热键）、打开图片文件、拖放图片；结果可编辑后复制或导出 TXT
@@ -19,6 +21,7 @@ public:
     bool loadImageFile(const QString& path); // 打开图片文件
     bool loadImage(const QImage& image, const QString& sourceLabel);
     void refreshModelInfo();                 // 刷新标题区显示的 OCR 模型等级
+    void setVocabStore(VocabStore* store, const AppSettings* settings); // 划词查词
 
 protected:
     void dragEnterEvent(QDragEnterEvent* e) override;
