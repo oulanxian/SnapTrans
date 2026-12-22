@@ -1,0 +1,146 @@
+#pragma once
+#include <QImage>
+#include <QPixmap>
+#include <QPoint>
+#include <QRect>
+#include <QWidget>
+
+class QButtonGroup;
+class QLabel;
+class QLineEdit;
+class QScreen;
+class QToolButton;
+
+class AppSettings;
+
+// 全屏“冻结”截图框选层：拖拽选区 / 单击选窗口 / 手柄调整 / 放大镜取色 /
+// 标注编辑（矩形/椭圆/箭头/画笔/高亮/马赛克/文字）+ 工具栏
+class CaptureOverlay : public QWidget
+{
+    Q_OBJECT
+public:
+    struct AnnoItem {
+        enum Kind { Rect, Ellipse, Line, Arrow, ArrowBoth, Pen, Highlight, Mosaic, Text };
+        Kind kind = Rect;
+        QColor color;
+        int width = 4;          // 笔宽；文字工具同时决定字号
+        QRect rect;             // Rect/Ellipse/Mosaic
+        QPoint p1, p2;          // Line/Arrow/ArrowBoth：p1=按下点，p2=松开点（箭头指向 p2）
+        QVector<QPoint> points; // Pen/Highlight
+        QString text;
+        QPoint textPos;
+    };
+
+    enum class Tool { Select, Rect, Ellipse, Line, Arrow, ArrowBoth, Pen, Highlight, Mosaic, Text };
+
+    // OCR 识别与截图翻译各自打开独立的结果面板
+    CaptureOverlay(QScreen* screen, const AppSettings* settings,
+                   QWidget* parent = nullptr);
+
+    QImage cropSelection() const;  // 纯选区图像（物理像素，不含标注）
+    QImage finalImage() const;     // 含全部标注的成品图
+
+signals:
+    void finished();
+
+protected:
+    void paintEvent(QPaintEvent*) override;
+    void mousePressEvent(QMouseEvent*) override;
+    void mouseMoveEvent(QMouseEvent*) override;
+    void mouseReleaseEvent(QMouseEvent*) override;
+    void mouseDoubleClickEvent(QMouseEvent*) override;
+    void keyPressEvent(QKeyEvent*) override;
+    bool eventFilter(QObject* obj, QEvent* ev) override;
+
+private slots:
+    void onCopy();
+    void onSave();
+    void onPin();
+    void onOcr();
+    void onTranslate();
+    void onCancel();
+
+private:
+    enum class State { Idle, Dragging, Selected, Moving, Resizing };
+
+    // --- UI ---
+    void buildToolbar();
+    void placeToolbar();
+    void updateColorButton();
+    void updateUndoButtons();
+
+    // --- 选区 ---
+    void setSelected(const QRect& r);
+    void finish();
+    int handleAt(const QPoint& p) const;
+    QRect detectWindowRect() const;
+    void drawRegion(QPainter& p, const QRect& r) const;   // 选区内原图
+    void drawChrome(QPainter& p, const QRect& r, bool dashed) const; // 边框/手柄
+    void drawMagnifier(QPainter& p) const;
+    void drawHint(QPainter& p) const;
+    QRect toPhysical(const QRect& logical) const;
+    QRect normalizedSel() const { return m_sel.normalized(); }
+
+    // --- 标注 ---
+    void drawAnno(QPainter& p, const AnnoItem& a) const;
+    QRect annoBounding(const AnnoItem& a) const;
+    int hitAnno(const QPoint& p) const;                   // 命中的标注索引
+    void startTextEdit(const QPoint& at);
+    void commitTextEdit();
+    void setTool(Tool t);
+    void setGroupTool(Tool t);
+    void syncToolButtons();
+    void pushUndo();
+    void undoAnno();
+    void redoAnno();
+    static int fontPxFor(int w);
+
+    QScreen* m_screen = nullptr;
+    const AppSettings* m_settings = nullptr;
+    QPixmap m_shot;      // 带 DPR 的整屏截图
+    QImage m_shotImage;  // 物理像素图像（取色/裁剪/马赛克用，DPR 已抹平）
+    qreal m_dpr = 1.0;
+
+    State m_state = State::Idle;
+    QPoint m_pressPt;        // 本次按下位置（本地逻辑坐标）
+    QPoint m_pressGlobal;
+    QRect m_sel;             // 选区（逻辑坐标）
+    QRect m_startSel;        // 移动/缩放起始选区
+    int m_handle = -1;       // 正在拖拽的手柄索引 0..7
+    QRect m_windowRect;      // Idle 状态下光标处窗口
+    QPointF m_cursorLocal;
+
+    // 标注状态
+    Tool m_tool = Tool::Select;
+    QColor m_annoColor = QColor(255, 59, 48);
+    int m_annoWidth = 4;
+    QList<AnnoItem> m_annos;
+    QList<QList<AnnoItem>> m_undoStack;
+    QList<QList<AnnoItem>> m_redoStack;
+    bool m_drawingAnno = false;
+    bool m_movingAnno = false;
+    AnnoItem m_activeItem;
+    QPoint m_annoStart;
+    int m_hitAnnoIndex = -1;      // 选中的标注（可拖动/Del 删除）
+    QPoint m_hitAnnoOffset;
+    QPoint m_pendingTextPos;
+    QLineEdit* m_textEdit = nullptr;
+
+    QWidget* m_toolbar = nullptr; // 容器（单行）
+    QToolButton* m_colorBtn = nullptr;
+    QToolButton* m_widthBtn = nullptr;
+    QToolButton* m_undoBtn = nullptr;
+    QToolButton* m_redoBtn = nullptr;
+    QToolButton* m_selectBtn = nullptr;
+    QToolButton* m_shapeBtn = nullptr;   // 图形组（矩形/椭圆）
+    QToolButton* m_lineBtn = nullptr;    // 线条组（直线/箭头/双箭头）
+    QToolButton* m_penBtn = nullptr;     // 画笔组（画笔/荧光笔）
+    QToolButton* m_mosaicBtn = nullptr;
+    QToolButton* m_textBtn = nullptr;
+    Tool m_groupShape = Tool::Rect;      // 各组记住的子工具
+    Tool m_groupLine = Tool::Arrow;
+    Tool m_groupPen = Tool::Pen;
+    QLabel* m_sizeLabel = nullptr;
+
+    static constexpr int kHandleSize = 8;
+};

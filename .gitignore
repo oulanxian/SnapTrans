@@ -1,0 +1,12 @@
+# 构建输出与部署目录
+/build/
+/dist/
+
+# 大型本地翻译模型（体积大，不纳入版本库）
+/models/*.gguf
+/models/*.bin
+
+# 运行期生成文件
+*.log
+config.ini
+backups/
