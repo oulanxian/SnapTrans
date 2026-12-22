@@ -79,6 +79,7 @@ private:
     void setSelected(const QRect& r, bool clearAnnos = false);
     void finish();
     int handleAt(const QPoint& p) const;
+    void updateHoverCursor(const QPoint& pos); // 按状态/工具/手柄方位切换光标形状
     QRect detectWindowRect() const;
     void drawRegion(QPainter& p, const QRect& r) const;   // 选区内原图
     void drawChrome(QPainter& p, const QRect& r, bool dashed) const; // 边框/手柄

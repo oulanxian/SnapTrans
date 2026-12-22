@@ -1249,6 +1249,50 @@ int CaptureOverlay::handleAt(const QPoint& p) const
     return -1;
 }
 
+// 手柄方位 → 双箭头光标：0左上/4右下 主对角，2右上/6左下 副对角，
+// 1上/5下 垂直，3右/7左 水平
+static Qt::CursorShape cursorForHandle(int handle)
+{
+    switch (handle) {
+    case 0: case 4: return Qt::SizeFDiagCursor;
+    case 2: case 6: return Qt::SizeBDiagCursor;
+    case 1: case 5: return Qt::SizeVerCursor;
+    case 3: case 7: return Qt::SizeHorCursor;
+    default:        return Qt::CrossCursor;
+    }
+}
+
+void CaptureOverlay::updateHoverCursor(const QPoint& pos)
+{
+    // 拖拽进行中保持对应形状，不随位置抖动
+    if (m_state == State::Resizing) {
+        setCursor(cursorForHandle(m_handle));
+        return;
+    }
+    if (m_state == State::Moving || m_movingAnno) {
+        setCursor(Qt::SizeAllCursor);
+        return;
+    }
+    if (m_drawingAnno || m_state != State::Selected) {
+        setCursor(Qt::CrossCursor); // 绘制中 / Idle / Dragging
+        return;
+    }
+    if (m_tool == Tool::Select) {
+        const int h = handleAt(pos);
+        if (h >= 0) {
+            setCursor(cursorForHandle(h));
+            return;
+        }
+        // 命中标注或选区内：可拖动
+        setCursor((hitAnno(pos) >= 0 || normalizedSel().contains(pos))
+                      ? Qt::SizeAllCursor
+                      : Qt::CrossCursor);
+        return;
+    }
+    // 标注工具：选区内十字（绘制），选区外同样十字（重新框选）
+    setCursor(Qt::CrossCursor);
+}
+
 void CaptureOverlay::updateActiveAnno(const QPoint& pos)
 {
     // 标注绘制钳制在选区内：拖出选区的部分不记录、不进撤销栈
@@ -1436,6 +1480,7 @@ void CaptureOverlay::mouseMoveEvent(QMouseEvent* e)
 
     if (m_drawingAnno) {
         updateActiveAnno(e->pos());
+        updateHoverCursor(e->pos());
         update();
         e->accept();
         return;
@@ -1443,6 +1488,7 @@ void CaptureOverlay::mouseMoveEvent(QMouseEvent* e)
     if (m_movingAnno && m_hitAnnoIndex >= 0 && m_hitAnnoIndex < m_annos.size()) {
         m_annos[m_hitAnnoIndex] = translatedItem(
             m_activeItem, clampedAnnoDelta(e->pos() - m_pressPt));
+        updateHoverCursor(e->pos());
         update();
         e->accept();
         return;
@@ -1464,6 +1510,7 @@ void CaptureOverlay::mouseMoveEvent(QMouseEvent* e)
     case State::Selected:
         break;
     }
+    updateHoverCursor(e->pos());
     update();
     e->accept();
 }
