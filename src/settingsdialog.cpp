@@ -339,7 +339,7 @@ SettingsDialog::SettingsDialog(AppSettings* settings, QWidget* parent)
     head->addLayout(headText, 1);
     const QString version = QCoreApplication::applicationVersion();
     head->addWidget(UiStyle::badge(
-                        version.isEmpty() ? QStringLiteral("v0.2.0")
+                        version.isEmpty() ? QStringLiteral("v0.3.0")
                                           : QStringLiteral("v") + version, this),
                     0, Qt::AlignVCenter);
     root->addLayout(head);
@@ -554,7 +554,7 @@ void SettingsDialog::buildGeneralTab()
         QVBoxLayout* body = addSection(lay, page, QStringLiteral("当前状态"));
         const QString version = QCoreApplication::applicationVersion();
         addStatusRow(body, page, QStringLiteral("版本"),
-                     version.isEmpty() ? QStringLiteral("0.2.0") : version);
+                     version.isEmpty() ? QStringLiteral("0.3.0") : version);
         m_statusOcr = addStatusRow(body, page, QStringLiteral("OCR 模型"),
                      m_settings->ocrModel == QLatin1String("tiny") ? QStringLiteral("Tiny（最快）")
                      : m_settings->ocrModel == QLatin1String("medium") ? QStringLiteral("Medium（精度优先）")

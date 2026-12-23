@@ -1,7 +1,14 @@
 #include "uistyle.h"
 
 #include <QApplication>
+#include <QComboBox>
 #include <QDateTime>
+#include <QEvent>
+#include <QGraphicsDropShadowEffect>
+#include <QListView>
+#include <QMenu>
+#include <QStyledItemDelegate>
+#include <QUrl>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -70,7 +77,7 @@ QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QPlainTextEdit, QTextEdit {
     background: #FFFFFF; color: #1C2B33; border: 1px solid #C9DCE2; border-radius: 6px;
     selection-background-color: #1488A6; selection-color: #FFFFFF;
 }
-QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox { padding: 4px 8px; min-height: 20px; }
+QLineEdit, QSpinBox, QDoubleSpinBox { padding: 4px 10px; min-height: 26px; }
 QPlainTextEdit, QTextEdit { padding: 6px; }
 QLineEdit:hover, QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover,
 QPlainTextEdit:hover, QTextEdit:hover { border-color: #A5CBD6; }
@@ -80,11 +87,24 @@ QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabl
 QPlainTextEdit:disabled, QTextEdit:disabled {
     background: #EDF5F7; color: #93A8B0; border-color: #DEE9EC;
 }
-QComboBox QAbstractItemView {
-    background: #FFFFFF; border: 1px solid #C9DCE2; padding: 4px;
-    outline: 0; selection-background-color: #E2F1F5; selection-color: #0E6E8C;
+/* 下拉框本体：与输入框同高同圆角，右侧统一线性小三角 */
+QComboBox { padding: 4px 36px 4px 10px; min-height: 26px; border-radius: 8px; }
+QComboBox:on { border-color: #1488A6; }
+QComboBox::drop-down {
+    subcontrol-origin: padding; subcontrol-position: center right;
+    width: 32px; border: none; background: transparent;
 }
-QComboBox QAbstractItemView::item { padding: 5px 8px; min-height: 22px; }
+/* 箭头不用 QSS image：::down-arrow 的 image 在 Fusion 下会被画到控件正中
+   且不替代原生箭头（实测双箭头）；原生箭头在此关掉，改由 styleComboBox
+   覆盖一个线性小三角标签（位置/展开/禁用状态代码可控）。 */
+QComboBox::down-arrow { image: none; width: 0; height: 0; }
+QComboBox QLineEdit { border: none; background: transparent; padding: 0; min-height: 0; }
+/* 下拉弹出层：白底圆角卡片（行渲染由 delegate 负责，此处只定容器） */
+QComboBox QAbstractItemView {
+    background: #FFFFFF; border: 1px solid #C9DCE2; border-radius: 12px; padding: 6px;
+    outline: 0; selection-background-color: transparent; selection-color: #1C2B33;
+}
+QComboBox QAbstractItemView::item { padding: 0; min-height: 36px; border: none; }
 QCheckBox { spacing: 7px; color: #24363F; background: transparent; }
 
 /* ---------- 桌面精灵小窗 ---------- */
@@ -127,18 +147,29 @@ QTabBar::tab:selected {
 }
 
 /* ---------- 菜单 / 提示 ---------- */
-QMenu { background: #FFFFFF; border: 1px solid #CBDEE4; border-radius: 8px; padding: 5px; }
-QMenu::item { padding: 6px 26px 6px 28px; border-radius: 5px; background: transparent; color: #1C2B33; }
+QMenu {
+    background: #FFFFFF; border: 1px solid #CBDEE4; border-radius: 12px;
+    padding: 6px; color: #1C2B33;
+}
+QMenu::item {
+    padding: 8px 28px 8px 62px; min-height: 20px; border-radius: 8px;
+    background: transparent; color: #1C2B33;
+}
 QMenu::item:selected { background: #E2F1F5; color: #0E6E8C; }
-QMenu::item:disabled { color: #9DB2BA; }
-QMenu::separator { height: 1px; background: #DFEBEE; margin: 4px 8px; }
-QMenu::icon { padding-left: 9px; }
+QMenu::item:checked { background: #D8EEF3; color: #0E6E8C; font-weight: 600; }
+QMenu::item:checked:selected { background: #C9E7EF; }
+QMenu::item:disabled { color: #9DB2BA; background: transparent; }
+QMenu::separator { height: 1px; background: #DFEBEE; margin: 5px 10px; }
+QMenu::icon { left: 34px; }
+QMenu::indicator { width: 16px; height: 16px; left: 12px; }
+QMenu::indicator:checked { border-image: url(__CHECK__) 0 0 0 0 stretch stretch; }
+QMenu::right-arrow { image: url(__CHEVRON_RIGHT__); width: 12px; height: 12px; right: 10px; }
 QToolTip { background: #1D2E36; color: #EFF6F8; border: none; padding: 5px 8px; }
 
 /* ---------- 滚动条 ---------- */
-QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
-QScrollBar::handle:vertical { background: #B9CED6; border-radius: 4px; min-height: 28px; }
-QScrollBar::handle:vertical:hover { background: #9DBAC4; }
+QScrollBar:vertical { background: transparent; width: 8px; margin: 4px 2px; }
+QScrollBar::handle:vertical { background: #B9CED6; border-radius: 3px; min-height: 28px; }
+QScrollBar::handle:vertical:hover { background: #8FB4C0; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
 QScrollBar:horizontal { background: transparent; height: 10px; margin: 2px; }
@@ -158,6 +189,311 @@ QPushButton[variant="icon"]:disabled { color: #A9BCC2; background: transparent; 
 } // namespace
 
 namespace UiStyle {
+namespace {
+
+// 前置声明：apply() 生成 QSS 箭头/对勾小图时复用线性图标渲染（定义在下方）。
+QPixmap renderLineIcon(const QString& name, const QColor& color, int size);
+void drawLineGlyph(QPainter& p, const QString& name);
+
+// 下拉列表行渲染：36px 行高、圆角底、图标+文字左对齐、当前项蓝青底+右侧对勾、
+// 悬停浅蓝青、禁用灰。QSS 画不出右侧对勾与逐行圆角，故用 delegate。
+class ComboItemDelegate : public QStyledItemDelegate
+{
+public:
+    explicit ComboItemDelegate(QComboBox* combo, QObject* parent = nullptr)
+        : QStyledItemDelegate(parent), m_combo(combo)
+    {
+    }
+
+    QSize sizeHint(const QStyleOptionViewItem& option,
+                   const QModelIndex& index) const override
+    {
+        QSize s = QStyledItemDelegate::sizeHint(option, index);
+        s.setHeight(36);
+        s.setWidth(s.width() + 44); // 左内边距 + 右侧对勾位
+        return s;
+    }
+
+    void paint(QPainter* painter, const QStyleOptionViewItem& option,
+               const QModelIndex& index) const override
+    {
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
+        const QRect r = option.rect.adjusted(2, 1, -2, -1);
+        const bool enabled = index.flags() & Qt::ItemIsEnabled;
+        const bool current = m_combo && index.row() == m_combo->currentIndex();
+        const bool hovered = option.state & QStyle::State_MouseOver;
+        const bool selected = option.state & QStyle::State_Selected;
+
+        QColor bg;
+        if (current)
+            bg = QColor(0xD8, 0xEE, 0xF3);
+        else if (hovered || selected)
+            bg = QColor(0xE9, 0xF4, 0xF7);
+        if (bg.isValid()) {
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(bg);
+            painter->drawRoundedRect(r, 8, 8);
+        }
+
+        const QColor textColor = !enabled ? QColor(0x9D, 0xB2, 0xBA)
+                                 : current ? QColor(0x0E, 0x6E, 0x8C)
+                                           : QColor(0x1C, 0x2B, 0x33);
+        int x = r.left() + 12;
+        const QIcon icon = index.data(Qt::DecorationRole).value<QIcon>();
+        if (!icon.isNull()) {
+            const QPixmap pm = icon.pixmap(QSize(18, 18),
+                                           enabled ? QIcon::Normal : QIcon::Disabled);
+            painter->drawPixmap(QPoint(x, r.center().y() - 9), pm);
+            x += 26;
+        }
+        QFont font = option.font;
+        font.setBold(current);
+        painter->setFont(font);
+        painter->setPen(textColor);
+        const QRect textRect(x, r.top(), r.right() - x - 30, r.height());
+        painter->drawText(textRect, Qt::AlignVCenter | Qt::AlignLeft,
+                          option.fontMetrics.elidedText(
+                              index.data(Qt::DisplayRole).toString(),
+                              Qt::ElideRight, textRect.width()));
+        if (current) { // 右侧对勾
+            painter->translate(r.right() - 24, r.center().y() - 8);
+            painter->scale(16.0 / 24.0, 16.0 / 24.0);
+            QPen pen(QColor(0x14, 0x88, 0xA6), 2.4, Qt::SolidLine,
+                     Qt::RoundCap, Qt::RoundJoin);
+            painter->setPen(pen);
+            painter->setBrush(Qt::NoBrush);
+            drawLineGlyph(*painter, QStringLiteral("check"));
+        }
+        painter->restore();
+    }
+
+private:
+    QComboBox* m_combo;
+};
+
+// 下拉框右侧线性小三角标签：定位/展开翻转/禁用灰，鼠标穿透不挡点击。
+void updateComboArrow(QComboBox* combo, bool open)
+{
+    if (!combo)
+        return;
+    auto* arrow = combo->findChild<QLabel*>(QStringLiteral("snapComboArrow"),
+                                             Qt::FindDirectChildrenOnly);
+    if (!arrow)
+        return;
+    const QColor color = !combo->isEnabled() ? QColor(0xB9, 0xCE, 0xD6)
+                         : open              ? QColor(0x14, 0x88, 0xA6)
+                                             : QColor(0x54, 0x6E, 0x79);
+    arrow->setPixmap(renderLineIcon(open ? QStringLiteral("chevron-up")
+                                         : QStringLiteral("chevron-down"),
+                                    color, 14));
+    arrow->setFixedSize(14, 14);
+    arrow->move(combo->width() - 23, (combo->height() - 14) / 2);
+    arrow->raise();
+    arrow->show();
+}
+
+// 全局下拉抛光：所有 QComboBox / QMenu 首次 Polish 时自动套统一弹出层，
+// 覆盖设置、精灵小窗、结果面板、翻译窗、历史、贴图、托盘等全部入口。
+class DropdownPolisher : public QObject
+{
+public:
+    using QObject::QObject;
+
+protected:
+    bool eventFilter(QObject* obj, QEvent* event) override
+    {
+        if (event->type() == QEvent::Polish) {
+            if (auto* combo = qobject_cast<QComboBox*>(obj))
+                styleComboBox(combo);
+            else if (auto* menu = qobject_cast<QMenu*>(obj)) {
+                if (!menu->property("snapMenuStyled").toBool())
+                    styleMenu(menu, false);
+            }
+        } else if (event->type() == QEvent::Show
+                   || event->type() == QEvent::Hide) {
+            // 下拉弹出窗：半透明底让圆角外不露方角；箭头随展开/收起翻转
+            if (auto* view = qobject_cast<QListView*>(obj);
+                view && view->objectName() == QLatin1String("snapComboView")) {
+                if (event->type() == QEvent::Show) {
+                    if (QWidget* win = view->window(); win && win != view) {
+                        win->setAttribute(Qt::WA_TranslucentBackground);
+                        win->setStyleSheet(QStringLiteral("background:transparent;"));
+                    }
+                }
+                if (auto* combo = qobject_cast<QComboBox*>(
+                        view->property("snapCombo").value<QObject*>()))
+                    updateComboArrow(combo, event->type() == QEvent::Show);
+            }
+        } else if (event->type() == QEvent::Resize
+                   || event->type() == QEvent::EnabledChange) {
+            if (auto* combo = qobject_cast<QComboBox*>(obj))
+                updateComboArrow(combo, false);
+        }
+        return QObject::eventFilter(obj, event);
+    }
+};
+
+} // namespace
+
+void styleComboBox(QComboBox* combo)
+{
+    if (!combo || combo->property("snapComboStyled").toBool())
+        return;
+    combo->setProperty("snapComboStyled", true);
+    combo->setMaxVisibleItems(8);
+    combo->setCursor(Qt::PointingHandCursor);
+    auto* arrow = new QLabel(combo);
+    arrow->setObjectName(QStringLiteral("snapComboArrow"));
+    arrow->setAttribute(Qt::WA_TransparentForMouseEvents);
+    arrow->setStyleSheet(QStringLiteral("background:transparent; border:none;"));
+    updateComboArrow(combo, false);
+    auto* view = new QListView(combo);
+    view->setObjectName(QStringLiteral("snapComboView"));
+    view->setProperty("snapCombo", QVariant::fromValue<QObject*>(combo));
+    view->setItemDelegate(new ComboItemDelegate(combo, view));
+    view->setUniformItemSizes(true);
+    view->setMouseTracking(true);
+    view->setFrameShape(QFrame::NoFrame);
+    view->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    view->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    view->setSelectionMode(QAbstractItemView::SingleSelection);
+    // 弹出后 view 不再是 combo 的子控件，全局 QComboBox QAbstractItemView
+    // 选择器匹配不到，必须给 view 本体写显式样式（白底圆角卡片+细滚动条）。
+    view->setStyleSheet(QStringLiteral(
+        "QListView#snapComboView { background:#FFFFFF; border:1px solid #C9DCE2;"
+        "  border-radius:12px; padding:6px; outline:0; }"
+        "QListView#snapComboView::item { border:none; padding:0; }"
+        "QListView#snapComboView QScrollBar:vertical { background:transparent;"
+        "  width:8px; margin:4px 2px; }"
+        "QListView#snapComboView QScrollBar::handle:vertical { background:#B9CED6;"
+        "  border-radius:3px; min-height:28px; }"
+        "QListView#snapComboView QScrollBar::handle:vertical:hover { background:#8FB4C0; }"
+        "QListView#snapComboView QScrollBar::add-line:vertical,"
+        "QListView#snapComboView QScrollBar::sub-line:vertical { height:0; }"
+        "QListView#snapComboView QScrollBar::add-page:vertical,"
+        "QListView#snapComboView QScrollBar::sub-page:vertical { background:transparent; }"));
+    auto* shadow = new QGraphicsDropShadowEffect(view);
+    shadow->setBlurRadius(24);
+    shadow->setOffset(0, 6);
+    shadow->setColor(QColor(20, 50, 62, 70));
+    view->setGraphicsEffect(shadow);
+    combo->setView(view);
+}
+
+namespace {
+
+// 有图标的 checkable 菜单项 Qt 不画 indicator 对勾（图标占了对勾列），
+// 展开时把对勾徽标合成到图标右下角，选中态一眼可见；无图标项走 QSS 对勾。
+void refreshMenuCheckBadges(QMenu* menu)
+{
+    for (QAction* act : menu->actions()) {
+        if (QMenu* sub = act->menu()) {
+            if (!sub->property("snapBadgeHook").toBool()) {
+                sub->setProperty("snapBadgeHook", true);
+                QObject::connect(sub, &QMenu::aboutToShow, sub,
+                                 [sub] { refreshMenuCheckBadges(sub); });
+            }
+            continue;
+        }
+        if (!act->isCheckable() || act->icon().isNull())
+            continue;
+        if (!act->property("snapOrigIcon").isValid())
+            act->setProperty("snapOrigIcon",
+                             QVariant::fromValue(act->icon()));
+        const QIcon orig = act->property("snapOrigIcon").value<QIcon>();
+        if (!act->isChecked()) {
+            act->setIcon(orig);
+            continue;
+        }
+        QPixmap pm(40, 40);
+        pm.setDevicePixelRatio(2.0);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.drawPixmap(QPoint(0, 0), orig.pixmap(QSize(20, 20)));
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(0x14, 0x88, 0xA6));
+        p.drawEllipse(QPointF(15.5, 15.5), 4.8, 4.8);
+        p.translate(11.5, 11.5);
+        p.scale(8.0 / 24.0, 8.0 / 24.0);
+        QPen pen(Qt::white, 3.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+        p.setPen(pen);
+        p.setBrush(Qt::NoBrush);
+        drawLineGlyph(p, QStringLiteral("check"));
+        p.end();
+        act->setIcon(QIcon(pm));
+    }
+}
+
+} // namespace
+
+void styleMenu(QMenu* menu, bool dark)
+{
+    if (!menu)
+        return;
+    menu->setProperty("snapMenuStyled", true);
+    menu->setAttribute(Qt::WA_TranslucentBackground);
+    if (!menu->property("snapBadgeHook").toBool()) {
+        menu->setProperty("snapBadgeHook", true);
+        QObject::connect(menu, &QMenu::aboutToShow, menu,
+                         [menu] { refreshMenuCheckBadges(menu); });
+    }
+    if (menu->minimumWidth() < 190)
+        menu->setMinimumWidth(190);
+    auto* shadow = new QGraphicsDropShadowEffect(menu);
+    shadow->setBlurRadius(28);
+    shadow->setOffset(0, 8);
+    shadow->setColor(dark ? QColor(0, 0, 0, 150) : QColor(20, 50, 62, 65));
+    menu->setGraphicsEffect(shadow);
+    if (dark) {
+        // 深色版与截图工具栏同风格；箭头/对勾小图由 apply() 生成的
+        // 全局 QSS 占位符同源文件（浅色版），深底上改用亮色变体路径。
+        const QString dir = QDir(QStandardPaths::writableLocation(
+                                     QStandardPaths::TempLocation))
+                                .filePath(QStringLiteral("snaptrans-ui"));
+        const QString check = QDir(dir).filePath(QStringLiteral("check-light.png"));
+        const QString arrow = QDir(dir).filePath(QStringLiteral("chevron-right-light.png"));
+        menu->setStyleSheet(QStringLiteral(
+            "QMenu { background:#232833; border:1px solid #3D4454; border-radius:12px;"
+            "  padding:6px; color:#E8EDF4; }"
+            "QMenu::item { padding:8px 28px 8px 62px; min-height:20px; border-radius:8px;"
+            "  background:transparent; color:#E8EDF4; }"
+            "QMenu::item:selected { background:#2E3B4A; color:#FFFFFF; }"
+            "QMenu::item:checked { background:#1E4457; color:#7FD4F2; font-weight:600; }"
+            "QMenu::item:checked:selected { background:#26536B; }"
+            "QMenu::item:disabled { color:#7C8896; background:transparent; }"
+            "QMenu::separator { height:1px; background:#3D4454; margin:5px 10px; }"
+            "QMenu::icon { left:34px; }"
+            "QMenu::indicator { width:16px; height:16px; left:12px; }"
+            "QMenu::indicator:checked { border-image:url(%1) 0 0 0 0 stretch stretch; }"
+            "QMenu::right-arrow { image:url(%2); width:12px; height:12px; right:10px; }")
+                                .arg(check, arrow));
+    } else {
+        // 浅色菜单同样写显式样式：半透明底下全局 QSS 的背景不填充，
+        // 只靠全局样式会透出底下窗口（贴图/托盘菜单实测）。
+        const QString dir = QDir(QStandardPaths::writableLocation(
+                                     QStandardPaths::TempLocation))
+                                .filePath(QStringLiteral("snaptrans-ui"));
+        const QString check = QDir(dir).filePath(QStringLiteral("check.png"));
+        const QString arrow = QDir(dir).filePath(QStringLiteral("chevron-right.png"));
+        menu->setStyleSheet(QStringLiteral(
+            "QMenu { background:#FFFFFF; border:1px solid #CBDEE4; border-radius:12px;"
+            "  padding:6px; color:#1C2B33; }"
+            "QMenu::item { padding:8px 28px 8px 62px; min-height:20px; border-radius:8px;"
+            "  background:transparent; color:#1C2B33; }"
+            "QMenu::item:selected { background:#E2F1F5; color:#0E6E8C; }"
+            "QMenu::item:checked { background:#D8EEF3; color:#0E6E8C; font-weight:600; }"
+            "QMenu::item:checked:selected { background:#C9E7EF; }"
+            "QMenu::item:disabled { color:#9DB2BA; background:transparent; }"
+            "QMenu::separator { height:1px; background:#DFEBEE; margin:5px 10px; }"
+            "QMenu::icon { left:34px; }"
+            "QMenu::indicator { width:16px; height:16px; left:12px; }"
+            "QMenu::indicator:checked { border-image:url(%1) 0 0 0 0 stretch stretch; }"
+            "QMenu::right-arrow { image:url(%2); width:12px; height:12px; right:10px; }")
+                                .arg(check, arrow));
+    }
+}
 
 void apply(QApplication& app)
 {
@@ -204,7 +540,46 @@ void apply(QApplication& app)
     pal.setColor(QPalette::Disabled, QPalette::Button, QColor(0xED, 0xF3, 0xF5));
     app.setPalette(pal);
 
-    app.setStyleSheet(QString::fromUtf8(kStyleSheet));
+    // 下拉箭头/对勾小图：代码绘制落临时目录供 QSS url() 引用，
+    // 避免往仓库塞二进制图；与 lineIcon 同一套线性字形。
+    const QString assetDir = QDir(QStandardPaths::writableLocation(
+                                      QStandardPaths::TempLocation))
+                                 .filePath(QStringLiteral("snaptrans-ui"));
+    QDir().mkpath(assetDir);
+    auto asset = [&assetDir](const QString& file, const QString& glyph,
+                             const QColor& color) {
+        const QString path = QDir(assetDir).filePath(file);
+        renderLineIcon(glyph, color, 28).save(path, "PNG");
+        return path; // QSS url() 用本地路径，file:// 形式 Qt 不加载
+    };
+    QString qss = QString::fromUtf8(kStyleSheet);
+    qss.replace(QStringLiteral("__CHEVRON_UP__"),
+                asset(QStringLiteral("chevron-up.png"),
+                      QStringLiteral("chevron-up"), QColor(0x14, 0x88, 0xA6)));
+    qss.replace(QStringLiteral("__CHEVRON_DISABLED__"),
+                asset(QStringLiteral("chevron-down-disabled.png"),
+                      QStringLiteral("chevron-down"), QColor(0xB9, 0xCE, 0xD6)));
+    qss.replace(QStringLiteral("__CHEVRON_RIGHT__"),
+                asset(QStringLiteral("chevron-right.png"),
+                      QStringLiteral("chevron-right"), QColor(0x54, 0x6E, 0x79)));
+    qss.replace(QStringLiteral("__CHEVRON__"),
+                asset(QStringLiteral("chevron-down.png"),
+                      QStringLiteral("chevron-down"), QColor(0x54, 0x6E, 0x79)));
+    qss.replace(QStringLiteral("__CHECK__"),
+                asset(QStringLiteral("check.png"), QStringLiteral("check"),
+                      QColor(0x14, 0x88, 0xA6)));
+    // 深色菜单变体（styleMenu dark 引用同一目录）
+    asset(QStringLiteral("check-light.png"), QStringLiteral("check"),
+          QColor(0x7F, 0xD4, 0xF2));
+    asset(QStringLiteral("chevron-right-light.png"),
+          QStringLiteral("chevron-right"), QColor(0xC7, 0xD2, 0xDE));
+    app.setStyleSheet(qss);
+
+    // 全应用下拉/菜单统一抛光（只装一次）
+    if (!app.property("snapDropdownPolisher").toBool()) {
+        app.setProperty("snapDropdownPolisher", true);
+        app.installEventFilter(new DropdownPolisher(&app));
+    }
 }
 
 namespace {
@@ -305,6 +680,8 @@ void drawLineGlyph(QPainter& p, const QString& name)
         line(5.5, 9, 12, 15.5); line(12, 15.5, 18.5, 9);
     } else if (name == QLatin1String("chevron-up")) {
         line(5.5, 15, 12, 8.5); line(12, 8.5, 18.5, 15);
+    } else if (name == QLatin1String("chevron-right")) {
+        line(9, 5.5, 15.5, 12); line(15.5, 12, 9, 18.5);
     } else if (name == QLatin1String("trash")) {
         line(4, 6.5, 20, 6.5); line(9.5, 6.5, 9.5, 4.5); line(9.5, 4.5, 14.5, 4.5);
         line(14.5, 4.5, 14.5, 6.5);

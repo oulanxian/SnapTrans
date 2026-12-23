@@ -3,6 +3,7 @@
 #include "appsettings.h"
 #include "colorpicker.h"
 #include "qrdecode.h"
+#include "uistyle.h"
 
 #include <QBuffer>
 #include <QButtonGroup>
@@ -625,20 +626,10 @@ QPixmap chevronDown()
     return pm;
 }
 
-// 二级菜单与工具栏同风格：深色圆角、悬停高亮、选中打勾
+// 二级菜单与工具栏同风格：深色圆角卡片，样式统一走 UiStyle 公共函数
 void styleDarkMenu(QMenu* menu)
 {
-    menu->setAttribute(Qt::WA_TranslucentBackground);
-    menu->setMinimumWidth(168);
-    menu->setStyleSheet(QStringLiteral(
-        "QMenu { background:#232833; border:1px solid #3D4454; border-radius:12px;"
-        "  padding:6px; color:#E8EDF4; font-size:13px; }"
-        "QMenu::item { padding:7px 22px 7px 36px; border-radius:8px; background:transparent; color:#E8EDF4; }"
-        "QMenu::item:selected { background:#303A4A; color:#FFFFFF; }"
-        "QMenu::item:checked { color:#7FD4F2; font-weight:600; }"
-        "QMenu::indicator { width:14px; height:14px; left:6px; }"
-        "QMenu::icon { left:8px; }"
-        "QMenu::separator { height:1px; background:#3D4454; margin:5px 8px; }"));
+    UiStyle::styleMenu(menu, true);
 }
 } // namespace
 

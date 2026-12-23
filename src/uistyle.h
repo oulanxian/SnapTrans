@@ -4,8 +4,10 @@
 #include <QString>
 
 class QApplication;
+class QComboBox;
 class QFrame;
 class QLabel;
+class QMenu;
 class QPushButton;
 class QWidget;
 
@@ -13,8 +15,19 @@ class QWidget;
 // 配色：浅蓝青氛围底 + 素净白卡片，强调色蓝青（#1488A6 一系）。
 namespace UiStyle {
 
-// 在 main() 中调用一次：Fusion 风格 + 浅蓝青调色板 + 全局 QSS
+// 在 main() 中调用一次：Fusion 风格 + 浅蓝青调色板 + 全局 QSS。
+// 同时安装下拉抛光过滤器：全应用所有 QComboBox / QMenu 在首次显示时
+// 自动套用统一的圆角卡片式下拉（行高 36、选中蓝青底+对勾、细滚动条），
+// 各窗口无需逐个调用；深色场景（截图工具栏）用 styleMenu(menu, true) 显式指定。
 void apply(QApplication& app);
+
+// 给单个下拉框套统一弹出层（自定义 delegate 行渲染）；apply() 已自动覆盖，
+// 仅在需要提前定制（如预览 harness）时显式调用，重复调用无副作用。
+void styleComboBox(QComboBox* combo);
+
+// 给菜单套统一弹出层样式：dark=false 白底浅蓝青（与设置区一致），
+// dark=true 深底（截图工具栏）。含圆角、行高、选中对勾、阴影与半透明底。
+void styleMenu(QMenu* menu, bool dark = false);
 
 // 应用图标（托盘 / 窗口共用）。优先使用打包进资源的多尺寸
 // :/icons/app-<size>.png（16/24/32/48/64/128/256，缺哪个跳哪个），
