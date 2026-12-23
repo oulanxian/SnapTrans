@@ -14,6 +14,7 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QEnterEvent>
 #include <QFont>
 #include <QFrame>
@@ -250,10 +251,11 @@ void withIcon(QPushButton* btn, IconKind kind, bool onPrimary = false)
 }
 
 // ---------------------------------------------------------------- 快捷动作轮盘
-// 右键 / 长按打开的蓝青圆环轮盘：截图 / OCR / 翻译 / 历史 / 设置环绕中心，
-// 底部保留「隐藏 / 退出」小字入口（原右键菜单功能不丢失）。
-// 无 Q_OBJECT：选中经 onAction 回调（action 取值见 DesktopSprite::actionRequested，
-// 另有内部值 "hide" / "quit" 由精灵转发现有信号）。Qt::Popup 点击外部自动关闭。
+// 右键 / 长按打开的快捷动作轮盘：截图 / OCR / 翻译 / 历史 / 设置环绕中心，
+// 底部保留「隐藏 / 退出」小字入口。中心是精灵头像，点击直接开/收小窗；
+// 空白处点击或 Esc 关闭。打开时按钮从中心带过冲地绽放，悬停弹性放大、
+// 颜色平滑过渡，头像轻微呼吸。无 Q_OBJECT：选中经 onAction 回调
+// （"hide" / "quit" / "panel" 由精灵处理，其余见 DesktopSprite::actionRequested）。
 class ActionWheel : public QWidget
 {
 public:
@@ -265,6 +267,12 @@ public:
         setMouseTracking(true);
         setFixedSize(262, 262);
         setCursor(Qt::PointingHandCursor);
+        setToolTip(QStringLiteral("点击空白处或按 Esc 关闭；中间头像可打开小窗"));
+        m_avatar = makeAvatar(loadSpritePixmap(), 34);
+        m_clock.start();
+        m_anim = new QTimer(this);
+        m_anim->setInterval(16);
+        connect(m_anim, &QTimer::timeout, this, [this] { tick(); });
     }
 
     std::function<void(const QString&)> onAction;
@@ -278,10 +286,15 @@ public:
                         qMax(avail.top() + 4, avail.bottom() - height() - 3)));
         move(pos);
         m_hover = -1;
+        m_openT = 0.0;
+        m_centerT = 0.0;
+        for (int i = 0; i < kItems.size(); ++i)
+            m_hoverT[i] = 0.0;
         show();
         raise();
         activateWindow();
         setFocus(Qt::OtherFocusReason);
+        m_anim->start();
         update();
     }
 
@@ -291,76 +304,83 @@ protected:
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
         p.setRenderHint(QPainter::SmoothPixmapTransform, true);
-        const QPointF center(width() / 2.0, height() / 2.0 - 5);
+        const QPointF center(wheelCenter());
+        const qreal openE = easeOutBack(m_openT);
 
-        // 无底盘：除按钮外整个窗口透明；每个按钮下垫一圈柔和投影，
-        // 保证悬浮在任意壁纸上仍清晰可读。
-        const auto dropShadow = [&p](const QPointF& c, qreal r) {
-            p.setPen(Qt::NoPen);
-            p.setBrush(QColor(20, 56, 80, 40));
-            p.drawEllipse(c + QPointF(0, 2.5), r, r);
-        };
+        // 整体随展开淡入；按钮位置带过冲（先冲出再回弹到位）
+        p.setOpacity(m_openT);
 
-        // 五个动作项：默认极浅底 + 细边；悬停为纯色深底（无渐变）
+        // 五个动作项：绽放 + 悬停弹性放大与颜色过渡
         for (int i = 0; i < kItems.size(); ++i) {
-            const QPointF c = itemCenter(i);
-            const bool hovered = (m_hover == i);
-            dropShadow(c, 28);
-            if (hovered) {
-                p.setPen(Qt::NoPen);
-                p.setBrush(QColor(0x21, 0x74, 0x92));
-            } else {
-                p.setPen(QPen(QColor(0xE2, 0xEA, 0xEF), 1.0));
-                p.setBrush(QColor(0xF6, 0xFA, 0xFC));
-            }
-            p.drawEllipse(c, 28, 28);
-            const QColor fg = hovered ? QColor(Qt::white) : QColor(0x2E, 0x7F, 0xA8);
+            const QPointF c = itemCenter(i, openE);
+            const qreal hp = m_hoverT[i];
+            const qreal grow = 0.55 + 0.45 * m_openT;
+            const qreal r = 28.0 * grow * (1.0 + 0.08 * hp);
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(20, 56, 80, qRound(40 * m_openT)));
+            p.drawEllipse(c + QPointF(0, 2.5), r, r); // 柔和投影
+            p.setPen(QPen(lerp(QColor(0xE2, 0xEA, 0xEF), QColor(0x21, 0x74, 0x92), hp), 1.0));
+            p.setBrush(lerp(QColor(0xF6, 0xFA, 0xFC), QColor(0x21, 0x74, 0x92), hp));
+            p.drawEllipse(c, r, r);
+            const QColor fg = lerp(QColor(0x2E, 0x7F, 0xA8), QColor(Qt::white), hp);
             const QPixmap icon = lineIcon(kItems.at(i).icon, fg).pixmap(40, 40);
-            p.drawPixmap(QRectF(c.x() - 8.5, c.y() - 21, 17, 17), icon, icon.rect());
+            const qreal ir = 17.0 * grow;
+            p.drawPixmap(QRectF(c.x() - ir / 2, c.y() - r * 0.62, ir, ir), icon, icon.rect());
             QFont f = font();
             f.setPointSize(8.5);
-            f.setBold(hovered);
+            f.setBold(hp > 0.5);
             p.setFont(f);
-            p.setPen(hovered ? QColor(Qt::white) : QColor(0x2A, 0x40, 0x4E));
+            p.setPen(lerp(QColor(0x2A, 0x40, 0x4E), QColor(Qt::white), hp));
             p.drawText(QRectF(c.x() - 32, c.y() + 3, 64, 16),
                        Qt::AlignCenter, kItems.at(i).label);
         }
 
-        // 中心：精灵标识，点击关闭
-        dropShadow(center, 37);
-        p.setPen(QPen(QColor(0xCF, 0xDD, 0xE7), 1.0));
-        p.setBrush(QColor(0xFA, 0xFC, 0xFD));
-        p.drawEllipse(center, 37, 37);
-        QFont f = font();
-        f.setPointSize(10);
-        f.setBold(true);
-        p.setFont(f);
-        p.setPen(QColor(0x1E, 0x6E, 0x8C));
-        p.drawText(QRectF(center.x() - 37, center.y() - 14, 74, 16),
-                   Qt::AlignCenter, QStringLiteral("精灵"));
-        f.setPointSize(7.5);
-        f.setBold(false);
-        p.setFont(f);
-        p.setPen(QColor(0x74, 0x8A, 0x94));
-        p.drawText(QRectF(center.x() - 37, center.y() + 2, 74, 14),
-                   Qt::AlignCenter, QStringLiteral("点击关闭"));
-
-        // 底部小字：隐藏 / 退出（白色药丸底衬，压在任意壁纸上可读）
+        // 中心：精灵头像（轻微呼吸 + 悬停放大），点击开/收小窗
         {
-            const QRectF pill(width() / 2.0 - 84, height() - 25, 168, 21);
-            p.setPen(Qt::NoPen);
-            p.setBrush(QColor(20, 56, 80, 36));
-            p.drawRoundedRect(pill.translated(0, 2), 10.5, 10.5);
-            p.setPen(QPen(QColor(0xD8, 0xE2, 0xE9), 1.0));
-            p.setBrush(QColor(255, 255, 255, 242));
-            p.drawRoundedRect(pill, 10.5, 10.5);
+            const qreal appear = qBound(0.0, (m_openT - 0.30) / 0.70, 1.0);
+            if (appear > 0.0) {
+                p.setOpacity(appear * m_openT);
+                const qreal breathe = 1.0 + 0.02 * std::sin(m_clock.elapsed() * 0.0022);
+                const qreal cr = 37.0 * appear * breathe * (1.0 + 0.06 * m_centerT);
+                p.setPen(Qt::NoPen);
+                p.setBrush(QColor(20, 56, 80, qRound(42 * appear)));
+                p.drawEllipse(center + QPointF(0, 2.5), cr, cr);
+                if (!m_avatar.isNull()) {
+                    p.drawPixmap(QRectF(center.x() - cr, center.y() - cr, cr * 2, cr * 2),
+                                 m_avatar, m_avatar.rect());
+                } else {
+                    p.setPen(QPen(QColor(0xCF, 0xDD, 0xE7), 1.0));
+                    p.setBrush(QColor(0xFA, 0xFC, 0xFD));
+                    p.drawEllipse(center, cr, cr);
+                }
+                p.setPen(QPen(lerp(QColor(0xCF, 0xDD, 0xE7), QColor(0x21, 0x74, 0x92), m_centerT), 1.2));
+                p.setBrush(Qt::NoBrush);
+                p.drawEllipse(center, cr, cr);
+            }
         }
-        f.setPointSize(8);
-        p.setFont(f);
-        p.setPen(m_hover == -2 ? QColor(0x0E, 0x6E, 0x8C) : QColor(0x5E, 0x76, 0x82));
-        p.drawText(hideRect(), Qt::AlignCenter, QStringLiteral("隐藏精灵"));
-        p.setPen(m_hover == -3 ? QColor(0xC0, 0x39, 0x2B) : QColor(0x5E, 0x76, 0x82));
-        p.drawText(quitRect(), Qt::AlignCenter, QStringLiteral("退出"));
+
+        // 底部小字：隐藏 / 退出（最后淡入）
+        {
+            const qreal appear = qBound(0.0, (m_openT - 0.55) / 0.45, 1.0);
+            if (appear > 0.0) {
+                p.setOpacity(appear * m_openT);
+                const QRectF pill(width() / 2.0 - 84, height() - 25, 168, 21);
+                p.setPen(Qt::NoPen);
+                p.setBrush(QColor(20, 56, 80, 36));
+                p.drawRoundedRect(pill.translated(0, 2), 10.5, 10.5);
+                p.setPen(QPen(QColor(0xD8, 0xE2, 0xE9), 1.0));
+                p.setBrush(QColor(255, 255, 255, 242));
+                p.drawRoundedRect(pill, 10.5, 10.5);
+                QFont f = font();
+                f.setPointSize(8);
+                p.setFont(f);
+                p.setPen(m_hover == -2 ? QColor(0x0E, 0x6E, 0x8C) : QColor(0x5E, 0x76, 0x82));
+                p.drawText(hideRect(), Qt::AlignCenter, QStringLiteral("隐藏精灵"));
+                p.setPen(m_hover == -3 ? QColor(0xC0, 0x39, 0x2B) : QColor(0x5E, 0x76, 0x82));
+                p.drawText(quitRect(), Qt::AlignCenter, QStringLiteral("退出"));
+            }
+        }
+        p.setOpacity(1.0);
     }
 
     void mouseMoveEvent(QMouseEvent* e) override
@@ -368,6 +388,8 @@ protected:
         const int h = hitTest(e->position());
         if (h != m_hover) {
             m_hover = h;
+            if (!m_anim->isActive())
+                m_anim->start(); // 呼吸之外，悬停过渡也需要帧驱动
             update();
         }
         QWidget::mouseMoveEvent(e);
@@ -389,7 +411,9 @@ protected:
             onAction(QStringLiteral("hide"));
         else if (h == -3)
             onAction(QStringLiteral("quit"));
-        // 中心 / 空白：仅关闭
+        else if (h == -4)
+            onAction(QStringLiteral("panel"));
+        // 空白：仅关闭
     }
 
     void keyPressEvent(QKeyEvent* e) override
@@ -408,6 +432,12 @@ protected:
         QWidget::leaveEvent(e);
     }
 
+    void hideEvent(QHideEvent* e) override
+    {
+        m_anim->stop(); // 不可见时停帧省电
+        QWidget::hideEvent(e);
+    }
+
 private:
     struct Item {
         const char* action;
@@ -422,24 +452,49 @@ private:
         {"settings", "设置", IconKind::Gear},
     };
 
-    QPointF itemCenter(int i) const
+    static qreal easeOutBack(qreal x)
     {
-        const QPointF center(width() / 2.0, height() / 2.0 - 5);
+        const qreal c1 = 1.70158;
+        const qreal c3 = c1 + 1.0;
+        const qreal t = x - 1.0;
+        return 1.0 + c3 * t * t * t + c1 * t * t;
+    }
+
+    static QColor lerp(const QColor& a, const QColor& b, qreal t)
+    {
+        t = qBound(0.0, t, 1.0);
+        return QColor(a.red() + qRound((b.red() - a.red()) * t),
+                      a.green() + qRound((b.green() - a.green()) * t),
+                      a.blue() + qRound((b.blue() - a.blue()) * t));
+    }
+
+    QPointF wheelCenter() const
+    {
+        return QPointF(width() / 2.0, height() / 2.0 - 5);
+    }
+
+    QPointF itemCenter(int i, qreal openE) const
+    {
         const qreal angle = -3.141592653589793 / 2.0
             + i * 2.0 * 3.141592653589793 / kItems.size();
-        return center + QPointF(std::cos(angle) * 86, std::sin(angle) * 86);
+        return wheelCenter() + QPointF(std::cos(angle), std::sin(angle)) * (86.0 * openE);
     }
 
     QRectF hideRect() const { return QRectF(width() / 2.0 - 82, height() - 24, 80, 18); }
     QRectF quitRect() const { return QRectF(width() / 2.0 + 2, height() - 24, 80, 18); }
 
-    // 返回动作下标 0~4；-2 隐藏；-3 退出；-1 无
+    // 返回动作下标 0~4；-2 隐藏；-3 退出；-4 中心头像；-1 无
     int hitTest(const QPointF& pos) const
     {
         for (int i = 0; i < kItems.size(); ++i) {
-            const QPointF d = pos - itemCenter(i);
+            const QPointF d = pos - itemCenter(i, 1.0);
             if (d.x() * d.x() + d.y() * d.y() <= 31 * 31)
                 return i;
+        }
+        {
+            const QPointF d = pos - wheelCenter();
+            if (d.x() * d.x() + d.y() * d.y() <= 39 * 39)
+                return -4;
         }
         if (hideRect().contains(pos))
             return -2;
@@ -448,6 +503,29 @@ private:
         return -1;
     }
 
+    void tick()
+    {
+        // 展开：约 260ms 线性推进，绘制端用 easeOutBack 做过冲回弹
+        m_openT = qMin(1.0, m_openT + 0.062);
+        for (int i = 0; i < kItems.size(); ++i) {
+            const qreal target = (m_hover == i) ? 1.0 : 0.0;
+            const qreal d = target - m_hoverT[i];
+            m_hoverT[i] = qAbs(d) > 0.004 ? m_hoverT[i] + d * 0.30 : target;
+        }
+        {
+            const qreal target = (m_hover == -4) ? 1.0 : 0.0;
+            const qreal d = target - m_centerT;
+            m_centerT = qAbs(d) > 0.004 ? m_centerT + d * 0.30 : target;
+        }
+        update(); // 头像呼吸需要持续帧；轮盘是短命 Popup，可见期间常驻可接受
+    }
+
+    QTimer* m_anim = nullptr;
+    QElapsedTimer m_clock;
+    QPixmap m_avatar;
+    qreal m_openT = 0.0;                    // 展开进度 0..1
+    qreal m_hoverT[5] = {0, 0, 0, 0, 0};    // 各项悬停过渡进度
+    qreal m_centerT = 0.0;                  // 中心头像悬停过渡进度
     int m_hover = -1;
 };
 
@@ -1066,6 +1144,8 @@ void DesktopSprite::openActionWheel()
                 emit hideRequested();
             else if (action == QLatin1String("quit"))
                 emit quitRequested();
+            else if (action == QLatin1String("panel"))
+                setPanelOpen(!isPanelOpen()); // 轮盘中心头像：直接开/收小窗
             else
                 emit actionRequested(action);
         };
