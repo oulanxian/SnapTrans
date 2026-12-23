@@ -25,18 +25,25 @@
 #include <QMessageBox>
 #include <QPointer>
 #include <QPushButton>
+#include <QScopedValueRollback>
 #include <QSignalBlocker>
 #include <QScreen>
 #include <QScrollArea>
 #include <QSpinBox>
 #include <QStyle>
 #include <QButtonGroup>
+#include <QEasingCurve>
+#include <QEnterEvent>
+#include <QGraphicsOpacityEffect>
+#include <QLinearGradient>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPropertyAnimation>
 #include <QStackedWidget>
 #include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <QVariantAnimation>
 
 #include <functional>
 
@@ -298,6 +305,156 @@ QString aiDefaultBaseUrl(const QString& protocol)
     return QStringLiteral("https://api.openai.com");
 }
 
+QString pageDescription(const QString& title)
+{
+    if (title == QStringLiteral("常规"))
+        return QStringLiteral("界面、启动与配置备份，所有更改自动保存并立即生效");
+    if (title == QStringLiteral("快捷键"))
+        return QStringLiteral("点击按键框后直接按下新的组合键，全局热键立即更新");
+    if (title == QStringLiteral("OCR"))
+        return QStringLiteral("识别模型等级与精度、速度之间的取舍");
+    if (title == QStringLiteral("翻译"))
+        return QStringLiteral("翻译引擎、目标语言与 AI 模型连接");
+    if (title == QStringLiteral("网络"))
+        return QStringLiteral("代理设置与局域网共享服务");
+    if (title == QStringLiteral("截图保存"))
+        return QStringLiteral("保存位置、延时与截图后的自动动作");
+    if (title == QStringLiteral("云同步"))
+        return QStringLiteral("WebDAV 备份与多端历史、生词同步");
+    return QString();
+}
+
+// 设置左侧导航条目：自绘图标胶囊 + 文字，激活态强调色渐变底与左侧指示条，
+// 悬停带 160ms 缓动渐变，避免系统按钮的"WinForm"既视感。
+class NavButton : public QPushButton
+{
+public:
+    NavButton(const QString& iconName, const QString& text, QWidget* parent)
+        : QPushButton(parent), m_iconName(iconName), m_text(text)
+    {
+        setObjectName(QStringLiteral("navItem"));
+        setFixedHeight(46);
+        setCursor(Qt::PointingHandCursor);
+        setFocusPolicy(Qt::TabFocus);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        setAccessibleName(text);
+        m_anim = new QVariantAnimation(this);
+        m_anim->setDuration(160);
+        m_anim->setEasingCurve(QEasingCurve::OutCubic);
+        connect(m_anim, &QVariantAnimation::valueChanged, this,
+                [this](const QVariant& v) { m_hover = v.toReal(); update(); });
+    }
+
+    void setActive(bool on)
+    {
+        if (m_active == on)
+            return;
+        m_active = on;
+        update();
+    }
+
+    QSize sizeHint() const override { return QSize(184, 46); }
+
+protected:
+    void enterEvent(QEnterEvent* event) override
+    {
+        animateTo(1.0);
+        QPushButton::enterEvent(event);
+    }
+    void leaveEvent(QEvent* event) override
+    {
+        animateTo(0.0);
+        QPushButton::leaveEvent(event);
+    }
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        const QRectF r = QRectF(rect()).adjusted(0.5, 1.5, -0.5, -1.5);
+        const QColor acc = UiStyle::accentColor();
+
+        if (m_active) {
+            QLinearGradient g(r.topLeft(), r.topRight());
+            g.setColorAt(0.0, mix(QColor(Qt::white), acc, 0.18));
+            g.setColorAt(1.0, mix(QColor(Qt::white), acc, 0.07));
+            p.setPen(QPen(mix(QColor(Qt::white), acc, 0.25), 1.0));
+            p.setBrush(g);
+            p.drawRoundedRect(r, 12, 12);
+            // 左侧强调指示条
+            p.setPen(Qt::NoPen);
+            p.setBrush(acc);
+            p.drawRoundedRect(QRectF(r.left() + 1, r.center().y() - 9, 3, 18), 1.5, 1.5);
+        } else if (m_hover > 0.001) {
+            QColor hc = acc;
+            hc.setAlphaF(0.065 * m_hover);
+            p.setPen(Qt::NoPen);
+            p.setBrush(hc);
+            p.drawRoundedRect(r, 12, 12);
+        }
+        if (hasFocus() && !m_active) {
+            QColor fc = acc;
+            fc.setAlpha(120);
+            p.setPen(QPen(fc, 1.0));
+            p.setBrush(Qt::NoBrush);
+            p.drawRoundedRect(r.adjusted(1, 1, -1, -1), 11, 11);
+        }
+
+        // 图标胶囊：激活时强调色渐变 + 柔和投影，平时浅灰底随悬停染上主题色
+        const QRectF tile(r.left() + 16, r.center().y() - 15, 30, 30);
+        if (m_active) {
+            QLinearGradient tg(tile.topLeft(), tile.bottomRight());
+            tg.setColorAt(0.0, acc.lighter(118));
+            tg.setColorAt(1.0, acc);
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(acc.red(), acc.green(), acc.blue(), 46));
+            p.drawRoundedRect(tile.translated(0, 2), 9, 9);
+            p.setBrush(tg);
+            p.drawRoundedRect(tile, 9, 9);
+        } else {
+            const QColor rest = mix(QColor(0xEE, 0xF3, 0xF6), QColor(Qt::white), 0.25);
+            p.setPen(Qt::NoPen);
+            p.setBrush(mix(rest, mix(QColor(Qt::white), acc, 0.18), m_hover));
+            p.drawRoundedRect(tile, 9, 9);
+        }
+        const QColor iconColor = m_active
+            ? QColor(Qt::white)
+            : mix(QColor(0x5E, 0x76, 0x82), acc.darker(125), m_hover * 0.85);
+        const QPixmap pm = UiStyle::lineIcon(m_iconName, iconColor, 17).pixmap(17, 17);
+        p.drawPixmap(QPointF(tile.center().x() - 8.5, tile.center().y() - 8.5), pm);
+
+        QFont f = font();
+        f.setPixelSize(13);
+        f.setWeight(m_active ? QFont::DemiBold : QFont::Medium);
+        p.setFont(f);
+        p.setPen(m_active ? acc.darker(138)
+                          : mix(QColor(0x3D, 0x53, 0x5F), acc.darker(122), m_hover * 0.8));
+        const QRectF tr(tile.right() + 11, r.top(), r.right() - tile.right() - 20, r.height());
+        p.drawText(tr, Qt::AlignVCenter | Qt::AlignLeft, m_text);
+    }
+
+private:
+    static QColor mix(const QColor& a, const QColor& b, qreal t)
+    {
+        t = qBound(0.0, t, 1.0);
+        return QColor::fromRgbF(a.redF() + (b.redF() - a.redF()) * t,
+                                a.greenF() + (b.greenF() - a.greenF()) * t,
+                                a.blueF() + (b.blueF() - a.blueF()) * t);
+    }
+    void animateTo(qreal target)
+    {
+        m_anim->stop();
+        m_anim->setStartValue(m_hover);
+        m_anim->setEndValue(target);
+        m_anim->start();
+    }
+
+    QString m_iconName;
+    QString m_text;
+    qreal m_hover = 0.0;
+    bool m_active = false;
+    QVariantAnimation* m_anim = nullptr;
+};
+
 } // namespace
 
 SettingsDialog::SettingsDialog(AppSettings* settings, QWidget* parent)
@@ -308,11 +465,11 @@ SettingsDialog::SettingsDialog(AppSettings* settings, QWidget* parent)
     setProperty("appWindow", true);
     setWindowTitle(QStringLiteral("SnapTrans 设置"));
     // 小屏/高 DPI 钳制：不超过屏幕可用区域，页面可滚动
-    QRect avail(0, 0, 800, 620);
+    QRect avail(0, 0, 900, 680);
     if (QScreen* screen = QGuiApplication::primaryScreen())
         avail = screen->availableGeometry();
-    setMinimumSize(qMin(720, avail.width()), qMin(560, avail.height()));
-    resize(qMin(820, avail.width()), qMin(640, avail.height()));
+    setMinimumSize(qMin(780, avail.width()), qMin(600, avail.height()));
+    resize(qMin(920, avail.width()), qMin(700, avail.height()));
 
     // 自动保存防抖：连续改动合并为一次落盘
     m_saveTimer = new QTimer(this);
@@ -329,66 +486,58 @@ SettingsDialog::SettingsDialog(AppSettings* settings, QWidget* parent)
                 label->clear();
     });
 
-    auto* root = new QVBoxLayout(this);
-    root->setContentsMargins(18, 14, 18, 14);
-    root->setSpacing(12);
-
-    // ---------------- 标题区：精灵头像 + 名称 + 版本 ----------------
-    auto* head = new QHBoxLayout;
-    head->setSpacing(12);
-    auto* avatar = new QLabel(this);
-    avatar->setPixmap(spriteAvatar(44));
-    avatar->setFixedSize(44, 44);
-    head->addWidget(avatar, 0, Qt::AlignVCenter);
-    auto* headText = new QVBoxLayout;
-    headText->setSpacing(1);
-    headText->addWidget(UiStyle::title(QStringLiteral("SnapTrans 设置"), this));
-    headText->addWidget(UiStyle::subtitle(
-        QStringLiteral("修改后自动保存并立即生效，快捷键、OCR 模型、翻译引擎与网络设置随改随重载"), this));
-    head->addLayout(headText, 1);
-    const QString version = QCoreApplication::applicationVersion();
-    head->addWidget(UiStyle::badge(
-                        version.isEmpty() ? QStringLiteral("v0.3.0")
-                                          : QStringLiteral("v") + version, this),
-                    0, Qt::AlignVCenter);
-    root->addLayout(head);
+    // ---------------- 无边框圆角外壳 + 自定义标题栏 ----------------
+    auto* shell = new UiStyle::WindowShell(this, QStringLiteral("SnapTrans 设置"),
+                                          QStringLiteral("自动保存 · 更改即时生效"));
+    auto* content = new QWidget(shell);
+    content->setObjectName(QStringLiteral("settingsContent"));
+    shell->body()->addWidget(content);
+    auto* root = new QVBoxLayout(content);
+    root->setContentsMargins(18, 4, 18, 16);
+    root->setSpacing(14);
 
     // ---------------- 左侧导航 + 内容区 ----------------
     auto* bodyRow = new QHBoxLayout;
-    bodyRow->setSpacing(14);
+    bodyRow->setSpacing(16);
 
-    auto* nav = new QFrame(this);
+    auto* nav = new QFrame(content);
     nav->setObjectName(QStringLiteral("settingsNav"));
-    nav->setFixedWidth(164);
+    nav->setFixedWidth(198);
     auto* navLay = new QVBoxLayout(nav);
-    navLay->setContentsMargins(8, 10, 8, 10);
+    navLay->setContentsMargins(9, 12, 9, 10);
     navLay->setSpacing(4);
-    auto* navGroup = new QButtonGroup(this);
-    navGroup->setExclusive(true);
     const struct { const char* title; const char* icon; } kNavItems[] = {
         {"常规", "settings"}, {"快捷键", "keyboard"}, {"OCR", "scan"},
         {"翻译", "translate"}, {"网络", "network"}, {"截图保存", "camera"},
         {"云同步", "sync"},
     };
     for (int i = 0; i < 7; ++i) {
-        auto* btn = new QPushButton(
-            UiStyle::lineIcon(QString::fromUtf8(kNavItems[i].icon), QColor(0x54, 0x6E, 0x79), 19),
-            QString::fromUtf8(kNavItems[i].title), nav);
-        btn->setCheckable(true);
-        btn->setFixedHeight(40);
-        btn->setIconSize(QSize(19, 19));
-        btn->setCursor(Qt::PointingHandCursor);
-        btn->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        navGroup->addButton(btn, i);
+        auto* btn = new NavButton(QString::fromUtf8(kNavItems[i].icon),
+                                  QString::fromUtf8(kNavItems[i].title), nav);
+        connect(btn, &QPushButton::clicked, this, [this, i] { showPage(i); });
         navLay->addWidget(btn);
         m_navBtns.append(btn);
     }
     navLay->addStretch(1);
-    auto* navHint = UiStyle::hint(QStringLiteral("精灵小窗与截图工具栏共用这里的引擎与模型设置。"), nav);
-    navLay->addWidget(navHint);
+    auto* hintCard = new QFrame(nav);
+    hintCard->setObjectName(QStringLiteral("navHintCard"));
+    auto* hcl = new QVBoxLayout(hintCard);
+    hcl->setContentsMargins(11, 10, 11, 11);
+    hcl->setSpacing(6);
+    const QString version = QCoreApplication::applicationVersion();
+    hcl->addWidget(UiStyle::badge(
+                       version.isEmpty() ? QStringLiteral("v0.3.0")
+                                         : QStringLiteral("v") + version, hintCard),
+                   0, Qt::AlignLeft);
+    auto* navHint = UiStyle::hint(
+        QStringLiteral("精灵小窗与截图工具栏共用这里的引擎与模型设置。"), hintCard);
+    navHint->setWordWrap(true);
+    hcl->addWidget(navHint);
+    navLay->addWidget(hintCard);
     bodyRow->addWidget(nav);
 
-    m_pages = new QStackedWidget(this);
+    m_pages = new QStackedWidget(content);
+    m_pages->setObjectName(QStringLiteral("settingsPages"));
     bodyRow->addWidget(m_pages, 1);
     root->addLayout(bodyRow, 1);
 
@@ -402,7 +551,6 @@ SettingsDialog::SettingsDialog(AppSettings* settings, QWidget* parent)
 
     for (QComboBox* combo : findChildren<QComboBox*>())
         combo->setMinimumWidth(280);
-    connect(navGroup, &QButtonGroup::idClicked, this, &SettingsDialog::showPage);
     showPage(0);
 }
 
@@ -414,15 +562,47 @@ SettingsDialog::~SettingsDialog()
 
 void SettingsDialog::addPage(QWidget* page, const QString& title, const QString& iconName)
 {
-    Q_UNUSED(title);
-    Q_UNUSED(iconName);
+    if (auto* pageLay = qobject_cast<QVBoxLayout*>(page->layout()))
+        pageLay->setContentsMargins(0, 0, 0, 0);
+
+    // 页面容器：顶部统一的页头（渐变图标徽章 + 大标题 + 一句说明），下方为页面内容
+    auto* host = new QWidget(this);
+    host->setObjectName(QStringLiteral("pageHost"));
+    auto* hostLay = new QVBoxLayout(host);
+    hostLay->setContentsMargins(0, 0, 0, 0);
+    hostLay->setSpacing(12);
+
+    auto* hero = new QHBoxLayout;
+    hero->setSpacing(12);
+    auto* tile = new QLabel(host);
+    tile->setObjectName(QStringLiteral("pageIconTile"));
+    tile->setFixedSize(42, 42);
+    tile->setAlignment(Qt::AlignCenter);
+    tile->setPixmap(UiStyle::lineIcon(iconName, QColor(Qt::white), 21).pixmap(21, 21));
+    hero->addWidget(tile, 0, Qt::AlignVCenter);
+    auto* texts = new QVBoxLayout;
+    texts->setSpacing(2);
+    auto* t = new QLabel(title, host);
+    t->setProperty("role", "pageTitle");
+    auto* d = new QLabel(pageDescription(title), host);
+    d->setProperty("role", "pageDesc");
+    d->setWordWrap(true);
+    texts->addWidget(t);
+    texts->addWidget(d);
+    hero->addLayout(texts, 1);
+    hostLay->addLayout(hero);
+    hostLay->addWidget(page, 1);
+
     auto* scroll = new QScrollArea(this);
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    scroll->setStyleSheet(QStringLiteral("QScrollArea { background:transparent; }"));
-    scroll->viewport()->setStyleSheet(QStringLiteral("background:transparent;"));
-    scroll->setWidget(page);
+    scroll->setStyleSheet(QStringLiteral("QScrollArea { background:transparent; border:none; }"));
+    // 注意：viewport 上用 ID 选择器只透明它自己，避免无选择器样式把页内卡片/图标底色一并冲掉
+    scroll->viewport()->setObjectName(QStringLiteral("settingsViewport"));
+    scroll->viewport()->setStyleSheet(
+        QStringLiteral("QWidget#settingsViewport { background:transparent; }"));
+    scroll->setWidget(host);
     m_pages->addWidget(scroll);
 }
 
@@ -430,9 +610,31 @@ void SettingsDialog::showPage(int index)
 {
     if (index < 0 || index >= m_pages->count())
         return;
+    const bool changed = index != m_pages->currentIndex();
     m_pages->setCurrentIndex(index);
-    if (index < m_navBtns.size())
-        m_navBtns.at(index)->setChecked(true);
+    for (int i = 0; i < m_navBtns.size(); ++i)
+        static_cast<NavButton*>(m_navBtns.at(i))->setActive(i == index);
+    if (!changed)
+        return;
+    // 切页淡入（170ms），避免生硬跳变
+    QWidget* w = m_pages->currentWidget();
+    if (!w)
+        return;
+    auto* eff = new QGraphicsOpacityEffect(w);
+    eff->setOpacity(0.0);
+    w->setGraphicsEffect(eff);
+    auto* anim = new QPropertyAnimation(eff, "opacity", w);
+    anim->setDuration(170);
+    anim->setStartValue(0.0);
+    anim->setEndValue(1.0);
+    anim->setEasingCurve(QEasingCurve::OutCubic);
+    connect(anim, &QPropertyAnimation::finished, w, [w, eff] {
+        QTimer::singleShot(0, w, [w, eff] {
+            if (w->graphicsEffect() == eff)
+                w->setGraphicsEffect(nullptr);
+        });
+    });
+    anim->start(QAbstractAnimation::DeleteWhenStopped);
 }
 
 // 每页顶部状态/错误标签：预留一行高度，成功绿字短暂显示、校验失败红字常驻到下次成功

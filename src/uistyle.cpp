@@ -8,7 +8,11 @@
 #include <QListView>
 #include <QMenu>
 #include <QStyledItemDelegate>
+#include <QHBoxLayout>
+#include <QMouseEvent>
 #include <QUrl>
+#include <QVBoxLayout>
+#include <QWindow>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -22,6 +26,7 @@
 #include <QPalette>
 #include <QPixmap>
 #include <QPushButton>
+#include <QResizeEvent>
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QStyle>
@@ -34,11 +39,51 @@ namespace {
 const char kStyleSheet[] = R"QSS(
 /* ---------- 窗口与文字 ---------- */
 QWidget[appWindow="true"] { background: #F2F6F8; }
+QWidget[shellHost="true"] { background: transparent; }
+QWidget#pageHost { background: transparent; }
+QLabel#pageIconTile {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 __ACC_H__, stop:1 __ACC__);
+    border-radius: 12px;
+}
+
+/* 无边框窗口外壳与自定义标题栏 */
+QFrame#windowShell {
+    background: qlineargradient(x1:0, y1:0, x2:0.45, y2:1,
+        stop:0 #F8FBFC, stop:0.45 #F3F7F9, stop:1 #EEF4F7);
+    border: 1px solid #D9E5EB; border-radius: 16px;
+}
+QFrame#windowShell[maximized="true"] { border-radius: 0px; border: none; }
+QWidget#windowBar { background: transparent; }
+QLabel#windowTitle { font-size: 14px; font-weight: 700; color: #182830; background: transparent; }
+QLabel#windowSubtitle { font-size: 11px; color: #7B8F99; background: transparent; }
+QLabel#brandTile {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 __ACC_H__, stop:1 __ACC__);
+    border-radius: 8px;
+}
+QPushButton[winRole="true"] {
+    background: transparent; border: none; border-radius: 8px; padding: 0; min-height: 0;
+}
+QPushButton[winRole="true"]:hover { background: #E4EDF1; }
+QPushButton[winRole="true"]:pressed { background: #D5E3E9; }
+QPushButton#winClose:hover { background: #FBE4E4; }
+QPushButton#winClose:pressed { background: #F5D2D2; }
+QFrame#navHintCard {
+    background: qlineargradient(x1:0, y1:0, x2:0.5, y2:1,
+        stop:0 __ACC_T0__, stop:1 #FFFFFF);
+    border: 1px solid __ACC_BOR__; border-radius: 12px;
+}
 
 QLabel[role="title"] { font-size: 18px; font-weight: 700; color: #14232B; background: transparent; }
+QLabel[role="pageTitle"] { font-size: 24px; font-weight: 700; color: #14232B; background: transparent; }
+QLabel[role="pageDesc"] { font-size: 12px; color: #758A95; background: transparent; }
 QLabel[role="panelTitle"] { font-size: 15px; font-weight: 700; color: #14232B; background: transparent; }
 QLabel[role="subtitle"] { font-size: 11px; color: #738892; background: transparent; }
-QLabel[role="section"] { font-size: 12px; font-weight: 700; color: #2C434E; background: transparent; }
+QLabel[role="section"] {
+    font-size: 13px; font-weight: 700; color: #263C46; background: transparent;
+    border-left: 3px solid __ACC__; padding-left: 9px; min-height: 15px;
+}
 QLabel[role="hint"] { font-size: 11px; color: #7A8E98; background: transparent; }
 QLabel[role="muted"] { font-size: 11px; color: #8698A2; background: transparent; }
 QLabel[role="badge"] {
@@ -62,9 +107,14 @@ QPushButton[capture="true"]:hover { background: __ACC_T2__; border-color: __ACC_
 QPushButton[listening="true"] { background: __ACC_T2__; border-color: __ACC__; color: __ACC_D__; }
 QPushButton:disabled { background: #F3F6F8; border-color: #E3EAEE; color: #A3B4BC; }
 QPushButton[variant="primary"] {
-    background: __ACC__; border-color: __ACC__; color: #FFFFFF; font-weight: 600;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 __ACC_H__, stop:1 __ACC__);
+    border: 1px solid __ACC__; color: #FFFFFF; font-weight: 600;
 }
-QPushButton[variant="primary"]:hover { background: __ACC_H__; border-color: __ACC_H__; color: #FFFFFF; }
+QPushButton[variant="primary"]:hover {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 __ACC__, stop:1 __ACC_H__);
+    border-color: __ACC_H__; color: #FFFFFF;
+}
 QPushButton[variant="primary"]:pressed { background: __ACC_P__; border-color: __ACC_P__; color: #FFFFFF; }
 QPushButton[variant="primary"]:disabled { background: #E3EAEE; border-color: #E3EAEE; color: #9DB2BA; }
 QPushButton[variant="ghost"] { background: transparent; border-color: transparent; color: #546E79; }
@@ -136,46 +186,50 @@ QRadioButton::indicator:checked:disabled {
 }
 
 /* ---------- 桌面精灵小窗 ---------- */
-QFrame#spritePanel { background: #FAFCFD; border: 1px solid #DCE7EC; border-radius: 14px; }
+QFrame#spritePanel {
+    background: qlineargradient(x1:0, y1:0, x2:0.35, y2:1,
+        stop:0 #FFFFFF, stop:0.5 #FCFDFE, stop:1 __ACC_T0__);
+    border: 1px solid #DCE7ED; border-radius: 16px;
+}
 QFrame#spritePanel QLabel { background: transparent; }
 QFrame#spritePanel QPlainTextEdit {
-    background: #FFFFFF; border: 1px solid #DCE7EC; border-radius: 10px; padding: 9px 10px;
+    background: #FFFFFF; border: 1px solid #DCE7ED; border-radius: 11px; padding: 9px 10px;
 }
-QFrame#spritePanel QPlainTextEdit:hover { border-color: #BDD1DA; }
+QFrame#spritePanel QPlainTextEdit:hover { border-color: #B9CFD9; }
 QFrame#spritePanel QPlainTextEdit:focus { border: 1px solid __ACC__; }
-QFrame#spritePanel QPlainTextEdit[readOnly="true"] { background: #F6F9FA; }
+QFrame#spritePanel QPlainTextEdit[readOnly="true"] { background: #F6F9FB; }
 QFrame#spritePanel QPushButton { padding: 4px 11px; border-radius: 8px; }
 QFrame#spritePanel QPushButton[variant="primary"] { padding: 4px 13px; }
 QFrame#spritePanel QPushButton[variant="ghost"] { padding: 4px 9px; }
-QFrame#segTrack { background: #EAF1F4; border: 1px solid #E0EAEE; border-radius: 11px; }
+QFrame#segTrack { background: #EDF2F6; border: 1px solid #E0E9EE; border-radius: 12px; }
 QFrame#segTrack QPushButton[segment="true"] {
-    background: transparent; border: 1px solid transparent; border-radius: 8px;
+    background: transparent; border: 1px solid transparent; border-radius: 9px;
     color: #5B727E; padding: 4px 12px; font-weight: 600;
 }
 QFrame#segTrack QPushButton[segment="true"]:hover { color: __ACC_D__; background: __ACC_T__; }
 QFrame#segTrack QPushButton[segment="true"]:checked {
-    background: #FFFFFF; border: 1px solid #D3E2E8; color: __ACC_D__;
+    background: #FFFFFF; border: 1px solid __ACC_BOR__; color: __ACC_D__;
 }
 QFrame#spritePanel QListWidget {
-    background: #FFFFFF; border: 1px solid #E1EAEE; border-radius: 10px; padding: 4px; outline: 0;
+    background: #FFFFFF; border: 1px solid #E2EBEF; border-radius: 11px; padding: 4px; outline: 0;
 }
 QFrame#spritePanel QListWidget::item { padding: 3px 7px; border-radius: 6px; color: #3A4D58; }
 QFrame#spritePanel QListWidget::item:hover { background: __ACC_T__; }
 QFrame#spritePanel QListWidget::item:selected { background: __ACC_T2__; color: __ACC_D__; }
 QFrame#spritePanel QListWidget::item:disabled { color: #90A2AC; background: transparent; }
 
-/* ---------- 设置左侧导航 ---------- */
-#settingsNav { background: #FFFFFF; border: 1px solid #E3EAEE; border-radius: 14px; }
-#settingsNav QPushButton {
-    background: transparent; border: none; border-radius: 10px; color: #48606C;
-    font-size: 13px; text-align: left; padding: 0 12px;
-}
-#settingsNav QPushButton:hover { background: __ACC_T__; color: __ACC_D__; }
-#settingsNav QPushButton:checked { background: __ACC_T2__; color: __ACC_D__; font-weight: 600; }
+/* ---------- 设置左侧导航（条目为自绘 NavButton，这里只定容器） ---------- */
+#settingsNav { background: #FFFFFF; border: 1px solid #E4ECF0; border-radius: 16px; }
 
 /* ---------- 卡片与文本区 ---------- */
-QFrame#card { background: #FFFFFF; border: 1px solid #E3EAEE; border-radius: 10px; }
-QFrame#card[highlight="true"] { border: 1px solid __ACC__; }
+QFrame#card {
+    background: #FFFFFF; border: 1px solid #E4ECF1; border-radius: 14px;
+}
+QFrame#card[highlight="true"] {
+    border: 1px solid __ACC__;
+    background: qlineargradient(x1:0, y1:0, x2:0.35, y2:1,
+        stop:0 #FFFFFF, stop:1 __ACC_T0__);
+}
 QFrame#card QLabel { background: transparent; }
 QFrame#card QPlainTextEdit {
     background: #F8FBFC; border: 1px solid #E2ECEF; border-radius: 8px; padding: 8px;
@@ -638,7 +692,8 @@ void apply(QApplication& app)
         app.setStyle(fusion);
 
     QFont font;
-    font.setFamilies({QStringLiteral("Microsoft YaHei UI"),
+    font.setFamilies({QStringLiteral("Segoe UI Variable Text"),
+                      QStringLiteral("Microsoft YaHei UI"),
                       QStringLiteral("PingFang SC"),
                       QStringLiteral("Noto Sans CJK SC"),
                       QStringLiteral("sans-serif")});
@@ -716,6 +771,7 @@ void setAccent(QApplication& app, const QString& name)
     qss.replace(QStringLiteral("__ACC_BOR__"), accBorder);
     qss.replace(QStringLiteral("__ACC_T2__"), accTint2);
     qss.replace(QStringLiteral("__ACC_T__"), accTint);
+    qss.replace(QStringLiteral("__ACC_T0__"), accentTint(0.045).name());
     qss.replace(QStringLiteral("__ACC__"), accent.name());
     qss.replace(QStringLiteral("__CHEVRON_UP__"),
                 asset(QStringLiteral("chevron-up.png"),
@@ -940,6 +996,16 @@ void drawLineGlyph(QPainter& p, const QString& name)
         p.drawArc(QRectF(4.5, 4.5, 15, 15), 55 * 16, 300 * 16);
         line(12, 8, 12, 12.5); line(12, 12.5, 15, 14.5);
         line(4.5, 4.5, 4.5, 9); line(4.5, 9, 9, 9);
+    } else if (name == QLatin1String("win-max")) {
+        rect(5, 5, 14, 14, 2);
+    } else if (name == QLatin1String("win-restore")) {
+        rect(5, 8, 11, 11, 2);
+        QPainterPath path;
+        path.moveTo(8.5, 8); path.lineTo(8.5, 6.5);
+        path.quadTo(8.5, 5.5, 9.5, 5.5); path.lineTo(17.5, 5.5);
+        path.quadTo(18.5, 5.5, 18.5, 6.5); path.lineTo(18.5, 14.5);
+        path.quadTo(18.5, 15.5, 17.5, 15.5); path.lineTo(16, 15.5);
+        p.drawPath(path);
     }
 }
 
@@ -958,7 +1024,8 @@ bool knownLineIcon(const QString& name)
         QStringLiteral("network"), QStringLiteral("history"),
         QStringLiteral("book"), QStringLiteral("dropper"),
         QStringLiteral("sync"), QStringLiteral("qr"),
-        QStringLiteral("longcapture")};
+        QStringLiteral("longcapture"), QStringLiteral("win-max"),
+        QStringLiteral("win-restore")};
     return kNames.contains(name);
 }
 
@@ -1166,6 +1233,277 @@ QString exportText(QWidget* parent, const QString& text, const QString& suggeste
         return {};
     }
     return path;
+}
+
+// ============================================================ WindowShell
+
+namespace {
+
+// 无边框窗口边缘缩放热区：透明覆盖在壳层四边/四角，悬停显示对应缩放光标，
+// 按下交给系统原生缩放（保留 Windows 贴靠/流畅缩放，无需逐帧手算）。
+class ResizeHandle : public QWidget
+{
+public:
+    ResizeHandle(Qt::Edges edges, QWidget* host, QWidget* parent)
+        : QWidget(parent), m_edges(edges), m_host(host)
+    {
+        setAttribute(Qt::WA_NoSystemBackground);
+        setAttribute(Qt::WA_TranslucentBackground);
+        if (edges == (Qt::LeftEdge | Qt::TopEdge)
+            || edges == (Qt::RightEdge | Qt::BottomEdge))
+            setCursor(Qt::SizeFDiagCursor);
+        else if (edges == (Qt::RightEdge | Qt::TopEdge)
+                 || edges == (Qt::LeftEdge | Qt::BottomEdge))
+            setCursor(Qt::SizeBDiagCursor);
+        else if (edges & (Qt::LeftEdge | Qt::RightEdge))
+            setCursor(Qt::SizeHorCursor);
+        else
+            setCursor(Qt::SizeVerCursor);
+    }
+
+protected:
+    void mousePressEvent(QMouseEvent* event) override
+    {
+        if (event->button() == Qt::LeftButton) {
+            if (QWindow* wh = m_host->windowHandle();
+                wh && wh->startSystemResize(m_edges)) {
+                event->accept();
+                return;
+            }
+        }
+        QWidget::mousePressEvent(event);
+    }
+
+private:
+    Qt::Edges m_edges;
+    QWidget* m_host;
+};
+
+QPushButton* makeWindowButton(const QString& glyph, const QString& tip,
+                              const QString& objectName, QWidget* parent)
+{
+    auto* btn = new QPushButton(parent);
+    btn->setObjectName(objectName);
+    btn->setProperty("winRole", "true");
+    btn->setFixedSize(34, 28);
+    btn->setIcon(QIcon(renderLineIcon(glyph, QColor(0x5A, 0x70, 0x7B), 14)));
+    btn->setIconSize(QSize(14, 14));
+    btn->setToolTip(tip);
+    btn->setCursor(Qt::PointingHandCursor);
+    btn->setFocusPolicy(Qt::NoFocus);
+    return btn;
+}
+
+} // namespace
+
+WindowShell::WindowShell(QWidget* host, const QString& title,
+                         const QString& subtitle, bool maximizable)
+    : QFrame(host), m_host(host), m_maximizable(maximizable)
+{
+    setObjectName(QStringLiteral("windowShell"));
+    setAttribute(Qt::WA_StyledBackground, true);
+    host->setWindowFlags(host->windowFlags() | Qt::FramelessWindowHint);
+    host->setAttribute(Qt::WA_TranslucentBackground);
+    host->setProperty("shellHost", true);
+    m_hostLayout = new QVBoxLayout(host);
+    m_hostLayout->setContentsMargins(18, 18, 18, 18);
+    m_hostLayout->setSpacing(0);
+    m_hostLayout->addWidget(this);
+
+    auto* shadow = new QGraphicsDropShadowEffect(this);
+    shadow->setBlurRadius(46);
+    shadow->setOffset(0, 12);
+    shadow->setColor(QColor(15, 35, 52, 66));
+    setGraphicsEffect(shadow);
+
+    auto* root = new QVBoxLayout(this);
+    root->setContentsMargins(0, 0, 0, 0);
+    root->setSpacing(0);
+
+    // ---------------- 自定义标题栏 ----------------
+    m_bar = new QWidget(this);
+    m_bar->setObjectName(QStringLiteral("windowBar"));
+    m_bar->setFixedHeight(50);
+    m_bar->installEventFilter(this);
+    m_barLayout = new QHBoxLayout(m_bar);
+    m_barLayout->setContentsMargins(14, 0, 10, 0);
+    m_barLayout->setSpacing(9);
+
+    auto* brand = new QLabel(m_bar);
+    brand->setObjectName(QStringLiteral("brandTile"));
+    brand->setFixedSize(26, 26);
+    brand->setAlignment(Qt::AlignCenter);
+    brand->setPixmap(renderLineIcon(QStringLiteral("scan"), QColor(Qt::white), 15));
+    brand->setAttribute(Qt::WA_TransparentForMouseEvents);
+    m_barLayout->addWidget(brand, 0, Qt::AlignVCenter);
+
+    m_title = new QLabel(title, m_bar);
+    m_title->setObjectName(QStringLiteral("windowTitle"));
+    m_title->setAttribute(Qt::WA_TransparentForMouseEvents);
+    m_barLayout->addWidget(m_title, 0, Qt::AlignVCenter);
+
+    m_subtitle = new QLabel(m_bar);
+    m_subtitle->setObjectName(QStringLiteral("windowSubtitle"));
+    m_subtitle->setAttribute(Qt::WA_TransparentForMouseEvents);
+    m_subtitle->setVisible(!subtitle.isEmpty());
+    m_subtitle->setText(subtitle);
+    m_barLayout->addWidget(m_subtitle, 0, Qt::AlignVCenter);
+    m_barLayout->addStretch(1);
+
+    auto* minBtn = makeWindowButton(QStringLiteral("minus"), QStringLiteral("最小化"),
+                                    QStringLiteral("winMin"), m_bar);
+    connect(minBtn, &QPushButton::clicked, this, &WindowShell::minimizeWindow);
+    m_barLayout->addWidget(minBtn, 0, Qt::AlignVCenter);
+    if (m_maximizable) {
+        m_maxBtn = makeWindowButton(QStringLiteral("win-max"), QStringLiteral("最大化"),
+                                    QStringLiteral("winMax"), m_bar);
+        connect(m_maxBtn, &QPushButton::clicked, this, &WindowShell::toggleMaximized);
+        m_barLayout->addWidget(m_maxBtn, 0, Qt::AlignVCenter);
+    }
+    auto* closeBtn = makeWindowButton(QStringLiteral("close"), QStringLiteral("关闭"),
+                                      QStringLiteral("winClose"), m_bar);
+    closeBtn->setIcon(QIcon(renderLineIcon(QStringLiteral("close"),
+                                           QColor(0xC4, 0x46, 0x4C), 14)));
+    connect(closeBtn, &QPushButton::clicked, this, &WindowShell::closeWindow);
+    m_barLayout->addWidget(closeBtn, 0, Qt::AlignVCenter);
+    root->addWidget(m_bar);
+
+    m_body = new QVBoxLayout;
+    m_body->setContentsMargins(0, 0, 0, 0);
+    m_body->setSpacing(0);
+    root->addLayout(m_body, 1);
+
+    // 八向缩放热区（四边 + 四角），覆盖在壳层边缘上，最大化时隐藏
+    const struct { Qt::Edges edges; } kEdges[] = {
+        {Qt::TopEdge}, {Qt::BottomEdge}, {Qt::LeftEdge}, {Qt::RightEdge},
+        {Qt::LeftEdge | Qt::TopEdge}, {Qt::RightEdge | Qt::TopEdge},
+        {Qt::LeftEdge | Qt::BottomEdge}, {Qt::RightEdge | Qt::BottomEdge},
+    };
+    for (const auto& e : kEdges) {
+        auto* h = new ResizeHandle(e.edges, host, this);
+        h->setToolTip(QString());
+        h->raise();
+        m_resizeHandles.append(h);
+    }
+
+    host->installEventFilter(this);
+    applyWindowState();
+}
+
+void WindowShell::setSubtitle(const QString& subtitle)
+{
+    if (!m_subtitle)
+        return;
+    m_subtitle->setText(subtitle);
+    m_subtitle->setVisible(!subtitle.isEmpty());
+}
+
+void WindowShell::addHeaderWidget(QWidget* widget)
+{
+    if (!widget || !m_barLayout)
+        return;
+    m_barLayout->insertWidget(m_barLayout->count() - (m_maxBtn ? 3 : 2), widget, 0,
+                              Qt::AlignVCenter);
+}
+
+void WindowShell::minimizeWindow()
+{
+    if (m_host)
+        m_host->showMinimized();
+}
+
+void WindowShell::toggleMaximized()
+{
+    if (!m_host || !m_maximizable)
+        return;
+    if (m_host->isMaximized() || m_host->isFullScreen())
+        m_host->showNormal();
+    else
+        m_host->showMaximized();
+}
+
+void WindowShell::closeWindow()
+{
+    if (m_host)
+        m_host->close();
+}
+
+void WindowShell::layoutResizeHandles()
+{
+    const int w = width();
+    const int h = height();
+    if (w < 40 || h < 40)
+        return;
+    const int e = 6;   // 边热区厚度
+    const int c = 14;  // 角热区边长
+    const QRect rects[] = {
+        QRect(e, 0, w - 2 * e, e),
+        QRect(e, h - e, w - 2 * e, e),
+        QRect(0, c, e, h - 2 * c),
+        QRect(w - e, c, e, h - 2 * c),
+        QRect(0, 0, c, c),
+        QRect(w - c, 0, c, c),
+        QRect(0, h - c, c, c),
+        QRect(w - c, h - c, c, c),
+    };
+    for (int i = 0; i < m_resizeHandles.size() && i < 8; ++i) {
+        m_resizeHandles[i]->setGeometry(rects[i]);
+        m_resizeHandles[i]->raise();
+    }
+}
+
+void WindowShell::resizeEvent(QResizeEvent* event)
+{
+    QFrame::resizeEvent(event);
+    layoutResizeHandles();
+}
+
+void WindowShell::applyWindowState()
+{
+    const bool maxed = m_host
+        && (m_host->isMaximized() || m_host->isFullScreen());
+    if (m_hostLayout)
+        m_hostLayout->setContentsMargins(maxed ? 0 : 18, maxed ? 0 : 18,
+                                         maxed ? 0 : 18, maxed ? 0 : 18);
+    setProperty("maximized", maxed);
+    if (auto* shadow = qobject_cast<QGraphicsDropShadowEffect*>(graphicsEffect()))
+        shadow->setEnabled(!maxed);
+    if (m_maxBtn) {
+        m_maxBtn->setIcon(QIcon(renderLineIcon(maxed ? QStringLiteral("win-restore")
+                                                     : QStringLiteral("win-max"),
+                                               QColor(0x5A, 0x70, 0x7B), 14)));
+        m_maxBtn->setToolTip(maxed ? QStringLiteral("还原") : QStringLiteral("最大化"));
+    }
+    for (QWidget* h : m_resizeHandles)
+        h->setVisible(!maxed);
+    if (QStyle* s = style()) {
+        s->unpolish(this);
+        s->polish(this);
+    }
+    update();
+}
+
+bool WindowShell::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched == m_host && event->type() == QEvent::WindowStateChange)
+        applyWindowState();
+    else if (watched == m_bar) {
+        if (event->type() == QEvent::MouseButtonPress) {
+            auto* me = static_cast<QMouseEvent*>(event);
+            if (me->button() == Qt::LeftButton && m_host) {
+                if (QWindow* wh = m_host->windowHandle(); wh && wh->startSystemMove()) {
+                    event->accept();
+                    return true;
+                }
+            }
+        } else if (event->type() == QEvent::MouseButtonDblClick && m_maximizable) {
+            if (static_cast<QMouseEvent*>(event)->button() == Qt::LeftButton) {
+                toggleMaximized();
+                return true;
+            }
+        }
+    }
+    return QFrame::eventFilter(watched, event);
 }
 
 } // namespace UiStyle

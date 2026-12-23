@@ -1,14 +1,18 @@
 #pragma once
 #include <QColor>
+#include <QFrame>
 #include <QIcon>
+#include <QList>
 #include <QString>
 
 class QApplication;
 class QComboBox;
-class QFrame;
+class QHBoxLayout;
 class QLabel;
 class QMenu;
 class QPushButton;
+class QResizeEvent;
+class QVBoxLayout;
 class QWidget;
 
 // 全局界面风格与通用控件工厂：统一所有窗口的配色、圆角、间距与状态提示。
@@ -58,6 +62,43 @@ QIcon lineIcon(const QString& name, const QColor& color = QColor(), int size = 2
 // 带线性图标的幽灵按钮（图标 + 可选文字）；text 为空时为纯图标按钮。
 QPushButton* iconButton(const QString& iconName, const QString& text,
                         const QString& toolTip, QWidget* parent = nullptr);
+
+// 无边框圆角窗口外壳：给宿主窗口装自定义标题栏（品牌标 + 标题/副标题 +
+// 最小化/最大化/关闭），带柔和阴影、整窗拖动、边缘拖拽缩放与最大化贴边。
+// 构造时接管 host：设置为 Frameless + 透明底，并在 host 上建立外层阴影留白。
+// 使用：在 host 构造最开始 new UiStyle::WindowShell(host, 标题, 副标题)，
+// 之后所有内容都加进 shell->body()；host 原 windowTitle 仍保留给系统/无障碍。
+class WindowShell : public QFrame
+{
+public:
+    explicit WindowShell(QWidget* host, const QString& title,
+                         const QString& subtitle = QString(),
+                         bool maximizable = true);
+    QVBoxLayout* body() const { return m_body; }
+    void setSubtitle(const QString& subtitle);
+    void addHeaderWidget(QWidget* widget);
+    void minimizeWindow();
+    void toggleMaximized();
+    void closeWindow();
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
+
+private:
+    void applyWindowState();
+    void layoutResizeHandles();
+    QWidget* m_host = nullptr;
+    QVBoxLayout* m_hostLayout = nullptr;
+    QVBoxLayout* m_body = nullptr;
+    QHBoxLayout* m_barLayout = nullptr;
+    QWidget* m_bar = nullptr;
+    QLabel* m_title = nullptr;
+    QLabel* m_subtitle = nullptr;
+    QPushButton* m_maxBtn = nullptr;
+    QList<QWidget*> m_resizeHandles;
+    bool m_maximizable = true;
+};
 
 // 通用标签
 QLabel* title(const QString& text, QWidget* parent = nullptr);     // 窗口大标题
