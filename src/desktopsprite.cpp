@@ -14,7 +14,6 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
-#include <QElapsedTimer>
 #include <QEnterEvent>
 #include <QFont>
 #include <QFrame>
@@ -251,11 +250,11 @@ void withIcon(QPushButton* btn, IconKind kind, bool onPrimary = false)
 }
 
 // ---------------------------------------------------------------- 快捷动作轮盘
-// 右键 / 长按打开的快捷动作轮盘：截图 / OCR / 翻译 / 历史 / 设置环绕中心，
-// 底部保留「隐藏 / 退出」小字入口。中心是精灵头像，点击直接开/收小窗；
+// 右键 / 长按打开的快捷动作轮盘：截图 / OCR / 翻译 / 历史 / 设置五个悬浮按钮
+// 环绕，底部保留「隐藏 / 退出」小字入口；除按钮外完全透明，中心留空。
 // 空白处点击或 Esc 关闭。打开时按钮从中心带过冲地绽放，悬停弹性放大、
-// 颜色平滑过渡，头像轻微呼吸。无 Q_OBJECT：选中经 onAction 回调
-// （"hide" / "quit" / "panel" 由精灵处理，其余见 DesktopSprite::actionRequested）。
+// 颜色平滑过渡。无 Q_OBJECT：选中经 onAction 回调
+// （"hide" / "quit" 由精灵处理，其余见 DesktopSprite::actionRequested）。
 class ActionWheel : public QWidget
 {
 public:
@@ -267,9 +266,6 @@ public:
         setMouseTracking(true);
         setFixedSize(262, 262);
         setCursor(Qt::PointingHandCursor);
-        setToolTip(QStringLiteral("点击空白处或按 Esc 关闭；中间头像可打开小窗"));
-        m_avatar = makeAvatar(loadSpritePixmap(), 34);
-        m_clock.start();
         m_anim = new QTimer(this);
         m_anim->setInterval(16);
         connect(m_anim, &QTimer::timeout, this, [this] { tick(); });
@@ -287,7 +283,6 @@ public:
         move(pos);
         m_hover = -1;
         m_openT = 0.0;
-        m_centerT = 0.0;
         for (int i = 0; i < kItems.size(); ++i)
             m_hoverT[i] = 0.0;
         show();
@@ -304,7 +299,6 @@ protected:
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
         p.setRenderHint(QPainter::SmoothPixmapTransform, true);
-        const QPointF center(wheelCenter());
         const qreal openE = easeOutBack(m_openT);
 
         // 整体随展开淡入；按钮位置带过冲（先冲出再回弹到位）
@@ -335,31 +329,7 @@ protected:
                        Qt::AlignCenter, kItems.at(i).label);
         }
 
-        // 中心：精灵头像（轻微呼吸 + 悬停放大），点击开/收小窗
-        {
-            const qreal appear = qBound(0.0, (m_openT - 0.30) / 0.70, 1.0);
-            if (appear > 0.0) {
-                p.setOpacity(appear * m_openT);
-                const qreal breathe = 1.0 + 0.02 * std::sin(m_clock.elapsed() * 0.0022);
-                const qreal cr = 37.0 * appear * breathe * (1.0 + 0.06 * m_centerT);
-                p.setPen(Qt::NoPen);
-                p.setBrush(QColor(20, 56, 80, qRound(42 * appear)));
-                p.drawEllipse(center + QPointF(0, 2.5), cr, cr);
-                if (!m_avatar.isNull()) {
-                    p.drawPixmap(QRectF(center.x() - cr, center.y() - cr, cr * 2, cr * 2),
-                                 m_avatar, m_avatar.rect());
-                } else {
-                    p.setPen(QPen(QColor(0xCF, 0xDD, 0xE7), 1.0));
-                    p.setBrush(QColor(0xFA, 0xFC, 0xFD));
-                    p.drawEllipse(center, cr, cr);
-                }
-                p.setPen(QPen(lerp(QColor(0xCF, 0xDD, 0xE7), QColor(0x21, 0x74, 0x92), m_centerT), 1.2));
-                p.setBrush(Qt::NoBrush);
-                p.drawEllipse(center, cr, cr);
-            }
-        }
-
-        // 底部小字：隐藏 / 退出（最后淡入）
+        // 底部小字：隐藏 / 退出（绽放后段淡入）
         {
             const qreal appear = qBound(0.0, (m_openT - 0.55) / 0.45, 1.0);
             if (appear > 0.0) {
@@ -389,7 +359,7 @@ protected:
         if (h != m_hover) {
             m_hover = h;
             if (!m_anim->isActive())
-                m_anim->start(); // 呼吸之外，悬停过渡也需要帧驱动
+                m_anim->start(); // 悬停过渡需要帧驱动
             update();
         }
         QWidget::mouseMoveEvent(e);
@@ -411,9 +381,7 @@ protected:
             onAction(QStringLiteral("hide"));
         else if (h == -3)
             onAction(QStringLiteral("quit"));
-        else if (h == -4)
-            onAction(QStringLiteral("panel"));
-        // 空白：仅关闭
+        // 空白 / 中心：仅关闭
     }
 
     void keyPressEvent(QKeyEvent* e) override
@@ -483,18 +451,13 @@ private:
     QRectF hideRect() const { return QRectF(width() / 2.0 - 82, height() - 24, 80, 18); }
     QRectF quitRect() const { return QRectF(width() / 2.0 + 2, height() - 24, 80, 18); }
 
-    // 返回动作下标 0~4；-2 隐藏；-3 退出；-4 中心头像；-1 无
+    // 返回动作下标 0~4；-2 隐藏；-3 退出；-1 无（中心与空白一样仅关闭）
     int hitTest(const QPointF& pos) const
     {
         for (int i = 0; i < kItems.size(); ++i) {
             const QPointF d = pos - itemCenter(i, 1.0);
             if (d.x() * d.x() + d.y() * d.y() <= 31 * 31)
                 return i;
-        }
-        {
-            const QPointF d = pos - wheelCenter();
-            if (d.x() * d.x() + d.y() * d.y() <= 39 * 39)
-                return -4;
         }
         if (hideRect().contains(pos))
             return -2;
@@ -512,20 +475,12 @@ private:
             const qreal d = target - m_hoverT[i];
             m_hoverT[i] = qAbs(d) > 0.004 ? m_hoverT[i] + d * 0.30 : target;
         }
-        {
-            const qreal target = (m_hover == -4) ? 1.0 : 0.0;
-            const qreal d = target - m_centerT;
-            m_centerT = qAbs(d) > 0.004 ? m_centerT + d * 0.30 : target;
-        }
-        update(); // 头像呼吸需要持续帧；轮盘是短命 Popup，可见期间常驻可接受
+        update();
     }
 
     QTimer* m_anim = nullptr;
-    QElapsedTimer m_clock;
-    QPixmap m_avatar;
     qreal m_openT = 0.0;                    // 展开进度 0..1
     qreal m_hoverT[5] = {0, 0, 0, 0, 0};    // 各项悬停过渡进度
-    qreal m_centerT = 0.0;                  // 中心头像悬停过渡进度
     int m_hover = -1;
 };
 
@@ -1144,8 +1099,6 @@ void DesktopSprite::openActionWheel()
                 emit hideRequested();
             else if (action == QLatin1String("quit"))
                 emit quitRequested();
-            else if (action == QLatin1String("panel"))
-                setPanelOpen(!isPanelOpen()); // 轮盘中心头像：直接开/收小窗
             else
                 emit actionRequested(action);
         };
