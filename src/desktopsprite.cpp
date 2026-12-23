@@ -52,8 +52,8 @@ namespace {
 
 constexpr int kFaceWidth = 100;
 constexpr int kFaceHeight = 128;
-constexpr int kPanelWidth = 340;
-constexpr int kPanelHeight = 460;
+constexpr int kPanelWidth = 400;
+constexpr int kPanelHeight = 604;
 constexpr int kMaxTranslateChars = 5000;
 
 QString lineCharStats(const QString& t)
@@ -263,7 +263,7 @@ public:
         setAttribute(Qt::WA_TranslucentBackground);
         setAttribute(Qt::WA_NoSystemBackground);
         setMouseTracking(true);
-        setFixedSize(288, 288);
+        setFixedSize(262, 262);
         setCursor(Qt::PointingHandCursor);
     }
 
@@ -291,79 +291,64 @@ protected:
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
         p.setRenderHint(QPainter::SmoothPixmapTransform, true);
-        const QPointF center(width() / 2.0, height() / 2.0 - 6);
+        const QPointF center(width() / 2.0, height() / 2.0 - 5);
 
-        // 底盘 + 蓝青圆环
-        p.setPen(QPen(QColor(0xC4, 0xE0, 0xEE), 1.2));
-        p.setBrush(QColor(255, 255, 255, 242));
-        p.drawEllipse(center, 138, 138);
-        QConicalGradient ring(center, 90);
-        ring.setColorAt(0.0, QColor(0x2E, 0x9F, 0xC9));
-        ring.setColorAt(0.5, QColor(0x3E, 0xC6, 0xD8));
-        ring.setColorAt(1.0, QColor(0x2E, 0x7F, 0xA8));
-        p.setPen(QPen(QBrush(ring), 5.0));
-        p.setBrush(Qt::NoBrush);
-        p.drawEllipse(center, 131, 131);
-        p.setPen(QPen(QColor(0xDC, 0xEC, 0xF4), 1.0));
-        p.drawEllipse(center, 58, 58);
+        // 素白底盘：细边框、无渐变、无装饰环，靠阴影分层
+        p.setPen(QPen(QColor(0xD3, 0xDE, 0xE6), 1.0));
+        p.setBrush(QColor(255, 255, 255, 250));
+        p.drawEllipse(center, 118, 118);
 
-        // 五个动作项
+        // 五个动作项：默认极浅底 + 细边；悬停为纯色深底（无渐变）
         for (int i = 0; i < kItems.size(); ++i) {
             const QPointF c = itemCenter(i);
             const bool hovered = (m_hover == i);
             if (hovered) {
-                QLinearGradient g(c.x() - 34, c.y() - 34, c.x() + 34, c.y() + 34);
-                g.setColorAt(0.0, QColor(0x2E, 0x9F, 0xC9));
-                g.setColorAt(1.0, QColor(0x3E, 0xC6, 0xD8));
                 p.setPen(Qt::NoPen);
-                p.setBrush(g);
+                p.setBrush(QColor(0x21, 0x74, 0x92));
             } else {
-                p.setPen(QPen(QColor(0xB9, 0xD9, 0xEA), 1.4));
-                p.setBrush(QColor(0xF2, 0xF9, 0xFC));
+                p.setPen(QPen(QColor(0xE2, 0xEA, 0xEF), 1.0));
+                p.setBrush(QColor(0xF6, 0xFA, 0xFC));
             }
-            p.drawEllipse(c, 34, 34);
+            p.drawEllipse(c, 28, 28);
             const QColor fg = hovered ? QColor(Qt::white) : QColor(0x2E, 0x7F, 0xA8);
             const QPixmap icon = lineIcon(kItems.at(i).icon, fg).pixmap(40, 40);
-            p.drawPixmap(QRectF(c.x() - 11, c.y() - 22, 22, 22), icon, icon.rect());
+            p.drawPixmap(QRectF(c.x() - 8.5, c.y() - 21, 17, 17), icon, icon.rect());
             QFont f = font();
-            f.setPointSize(11);
+            f.setPointSize(8.5);
             f.setBold(hovered);
             p.setFont(f);
-            p.setPen(hovered ? QColor(Qt::white) : QColor(0x1D, 0x4E, 0x63));
-            p.drawText(QRectF(c.x() - 32, c.y() + 3, 64, 20),
+            p.setPen(hovered ? QColor(Qt::white) : QColor(0x2A, 0x40, 0x4E));
+            p.drawText(QRectF(c.x() - 32, c.y() + 3, 64, 16),
                        Qt::AlignCenter, kItems.at(i).label);
         }
 
         // 中心：精灵标识，点击关闭
-        QLinearGradient cg(center.x() - 40, center.y() - 40, center.x() + 40, center.y() + 40);
-        cg.setColorAt(0.0, QColor(0xE3, 0xF1, 0xF8));
-        cg.setColorAt(1.0, QColor(0xC9, 0xE6, 0xF2));
-        p.setPen(QPen(QColor(0x9C, 0xC8, 0xDC), 1.4));
-        p.setBrush(cg);
-        p.drawEllipse(center, 40, 40);
+        p.setPen(QPen(QColor(0xCF, 0xDD, 0xE7), 1.0));
+        p.setBrush(QColor(0xFA, 0xFC, 0xFD));
+        p.drawEllipse(center, 37, 37);
         QFont f = font();
-        f.setPointSize(12);
+        f.setPointSize(10);
         f.setBold(true);
         p.setFont(f);
         p.setPen(QColor(0x1E, 0x6E, 0x8C));
-        p.drawText(QRectF(center.x() - 40, center.y() - 16, 80, 20),
+        p.drawText(QRectF(center.x() - 37, center.y() - 14, 74, 16),
                    Qt::AlignCenter, QStringLiteral("精灵"));
-        f.setPointSize(9);
+        f.setPointSize(7.5);
         f.setBold(false);
         p.setFont(f);
-        p.setPen(QColor(0x6B, 0x85, 0x91));
-        p.drawText(QRectF(center.x() - 40, center.y() + 4, 80, 16),
+        p.setPen(QColor(0x74, 0x8A, 0x94));
+        p.drawText(QRectF(center.x() - 37, center.y() + 2, 74, 14),
                    Qt::AlignCenter, QStringLiteral("点击关闭"));
 
         // 底部小字：隐藏 / 退出（白色药丸底衬，压在任意壁纸上可读）
-        p.setPen(QPen(QColor(0xC4, 0xE0, 0xEE), 1.0));
-        p.setBrush(QColor(255, 255, 255, 232));
-        p.drawRoundedRect(QRectF(width() / 2.0 - 96, height() - 28, 192, 24), 12, 12);
-        f.setPointSize(10);
+        p.setPen(QPen(QColor(0xD8, 0xE2, 0xE9), 1.0));
+        p.setBrush(QColor(255, 255, 255, 238));
+        p.drawRoundedRect(QRectF(width() / 2.0 - 84, height() - 25, 168, 21), 10.5, 10.5);
+        f.setPointSize(8);
         p.setFont(f);
-        p.setPen(m_hover == -2 ? QColor(0x0E, 0x6E, 0x8C) : QColor(0x6B, 0x85, 0x91));
+        p.setPen(m_hover == -2 ? QColor(0x0E, 0x6E, 0x8C) : QColor(0x5E, 0x76, 0x82));
         p.drawText(hideRect(), Qt::AlignCenter, QStringLiteral("隐藏精灵"));
-        p.setPen(m_hover == -3 ? QColor(0xC0, 0x39, 0x2B) : QColor(0x6B, 0x85, 0x91));
+        p.setPen(m_hover == -3 ? QColor(0xC0, 0x39, 0x2B) : QColor(0x5E, 0x76, 0x82));
         p.drawText(quitRect(), Qt::AlignCenter, QStringLiteral("退出"));
     }
 
@@ -428,21 +413,21 @@ private:
 
     QPointF itemCenter(int i) const
     {
-        const QPointF center(width() / 2.0, height() / 2.0 - 6);
+        const QPointF center(width() / 2.0, height() / 2.0 - 5);
         const qreal angle = -3.141592653589793 / 2.0
             + i * 2.0 * 3.141592653589793 / kItems.size();
-        return center + QPointF(std::cos(angle) * 95, std::sin(angle) * 95);
+        return center + QPointF(std::cos(angle) * 86, std::sin(angle) * 86);
     }
 
-    QRectF hideRect() const { return QRectF(width() / 2.0 - 92, height() - 26, 84, 20); }
-    QRectF quitRect() const { return QRectF(width() / 2.0 + 8, height() - 26, 84, 20); }
+    QRectF hideRect() const { return QRectF(width() / 2.0 - 82, height() - 24, 80, 18); }
+    QRectF quitRect() const { return QRectF(width() / 2.0 + 2, height() - 24, 80, 18); }
 
     // 返回动作下标 0~4；-2 隐藏；-3 退出；-1 无
     int hitTest(const QPointF& pos) const
     {
         for (int i = 0; i < kItems.size(); ++i) {
             const QPointF d = pos - itemCenter(i);
-            if (d.x() * d.x() + d.y() * d.y() <= 36 * 36)
+            if (d.x() * d.x() + d.y() * d.y() <= 31 * 31)
                 return i;
         }
         if (hideRect().contains(pos))
@@ -569,53 +554,52 @@ void DesktopSprite::buildPanel()
 
     auto* card = new QFrame(m_panel);
     card->setObjectName(QStringLiteral("spritePanel"));
-    // 浅蓝青氛围 + 素净卡片（不高饱和）；仅作用于小窗子树
+    // 素色卡片 + 细边框（不用渐变与大圆角，避免塑料感）
     card->setStyleSheet(QStringLiteral(
-        "QFrame#spritePanel{background:qlineargradient(x1:0,y1:0,x2:1,y2:1,"
-        "stop:0 #F3F9FC,stop:1 #ECF6F5);border:1px solid #CFE2EC;border-radius:16px;}"
+        "QFrame#spritePanel{background:#F5F9FB;border:1px solid #D0E0E8;border-radius:12px;}"
         "QFrame#spritePanel QPlainTextEdit{background:#FFFFFF;border:1px solid #DCE8F0;"
-        "border-radius:9px;padding:6px;}"
+        "border-radius:7px;padding:8px;}"
         "QFrame#spritePanel QPlainTextEdit:focus{border:1px solid #4FA8C9;}"
         "QFrame#spritePanel QPushButton{background:#FFFFFF;border:1px solid #D3E2EC;"
-        "border-radius:8px;padding:4px 10px;color:#2B3A47;}"
+        "border-radius:6px;padding:4px 11px;color:#2B3A47;}"
         "QFrame#spritePanel QPushButton:hover{background:#EDF6FA;border-color:#9CC8DC;color:#1E6E8C;}"
         "QFrame#spritePanel QPushButton:disabled{background:#F2F6F8;border-color:#E2EBF0;color:#A9B8C2;}"
-        "QFrame#spritePanel QPushButton[variant=\"primary\"]{background:#3E9BC4;border-color:#3E9BC4;"
+        "QFrame#spritePanel QPushButton[variant=\"primary\"]{background:#2E8FB5;border-color:#2E8FB5;"
         "color:#FFFFFF;font-weight:600;}"
-        "QFrame#spritePanel QPushButton[variant=\"primary\"]:hover{background:#3489B0;color:#FFFFFF;}"
+        "QFrame#spritePanel QPushButton[variant=\"primary\"]:hover{background:#267E9F;color:#FFFFFF;}"
         "QFrame#spritePanel QPushButton[variant=\"primary\"]:disabled{background:#B9D9E8;"
         "border-color:#B9D9E8;color:#FFFFFF;}"
         "QFrame#spritePanel QPushButton[variant=\"ghost\"]{background:transparent;border-color:transparent;"
         "color:#5E7484;}"
         "QFrame#spritePanel QPushButton[variant=\"ghost\"]:hover{background:#E2EFF5;color:#1E6E8C;}"
-        "QFrame#spritePanel QPushButton[segment=\"true\"]{background:#E1EEF4;border:1px solid transparent;"
-        "color:#5E7484;padding:5px 10px;font-weight:600;}"
+        "QFrame#spritePanel QPushButton[segment=\"true\"]{background:#E6EFF3;border:1px solid transparent;"
+        "color:#5E7484;padding:4px 12px;font-weight:600;}"
         "QFrame#spritePanel QPushButton[segment=\"true\"]:checked{background:#FFFFFF;"
         "border:1px solid #9CC8DC;color:#1E6E8C;}"
-        "QFrame#spritePanel QListWidget{background:#FFFFFF;border:1px solid #DCE8F0;border-radius:9px;"
+        "QFrame#spritePanel QListWidget{background:#FFFFFF;border:1px solid #DCE8F0;border-radius:7px;"
         "padding:3px;outline:0;}"
-        "QFrame#spritePanel QListWidget::item{padding:3px 6px;border-radius:5px;color:#3A4A57;}"
+        "QFrame#spritePanel QListWidget::item{padding:2px 6px;border-radius:5px;color:#3A4A57;}"
         "QFrame#spritePanel QListWidget::item:hover{background:#EDF6FA;}"
         "QFrame#spritePanel QListWidget::item:selected{background:#DDEEF6;color:#1E6E8C;}"
         "QFrame#spritePanel QLabel[role=\"badge\"]{color:#1E6E8C;background:#E0F0F6;"
         "border:1px solid #C4DFEC;}"));
     auto* shadow = new QGraphicsDropShadowEffect(card);
-    shadow->setBlurRadius(24);
-    shadow->setOffset(0, 6);
-    shadow->setColor(QColor(30, 80, 110, 65));
+    shadow->setBlurRadius(32);
+    shadow->setOffset(0, 8);
+    shadow->setColor(QColor(24, 62, 88, 58));
     card->setGraphicsEffect(shadow);
     outer->addWidget(card);
 
     auto* lay = new QVBoxLayout(card);
-    lay->setContentsMargins(12, 9, 12, 9);
-    lay->setSpacing(6);
+    lay->setContentsMargins(12, 10, 12, 10);
+    lay->setSpacing(7);
 
     // ---------------- 标题区：头像 + 名称/状态行 ----------------
     auto* head = new QHBoxLayout;
-    head->setSpacing(9);
+    head->setSpacing(8);
     auto* avatar = new QLabel(card);
-    avatar->setPixmap(makeAvatar(loadSpritePixmap(), 40));
-    avatar->setFixedSize(40, 40);
+    avatar->setPixmap(makeAvatar(loadSpritePixmap(), 34));
+    avatar->setFixedSize(34, 34);
     head->addWidget(avatar, 0, Qt::AlignVCenter);
     auto* titles = new QVBoxLayout;
     titles->setSpacing(1);
@@ -628,12 +612,12 @@ void DesktopSprite::buildPanel()
     head->addLayout(titles, 1);
     auto* settingsBtn = UiStyle::ghostButton(QString(), card);
     withIcon(settingsBtn, IconKind::Gear);
-    settingsBtn->setFixedWidth(34);
+    settingsBtn->setFixedWidth(30);
     settingsBtn->setAccessibleName(QStringLiteral("设置"));
     settingsBtn->setToolTip(QStringLiteral("打开 SnapTrans 设置（OCR 模型、翻译引擎、桌面精灵开关等）"));
     auto* collapseBtn = UiStyle::ghostButton(QString(), card);
     withIcon(collapseBtn, IconKind::ChevronDown);
-    collapseBtn->setFixedWidth(34);
+    collapseBtn->setFixedWidth(30);
     collapseBtn->setAccessibleName(QStringLiteral("收起小窗"));
     collapseBtn->setToolTip(QStringLiteral("收起小窗，精灵仍留在桌面（Esc）"));
     head->addWidget(settingsBtn, 0, Qt::AlignVCenter);
@@ -669,7 +653,7 @@ void DesktopSprite::buildPanel()
     m_status = new QLabel(card);
     m_status->setWordWrap(true);
     m_status->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    m_status->setMinimumHeight(30);
+    m_status->setMinimumHeight(26);
     m_status->setAlignment(Qt::AlignLeft | Qt::AlignTop);
     lay->addWidget(m_status);
     UiStyle::setStatus(m_status, QStringLiteral("点击精灵可收起小窗；拖动精灵可移动位置"));
@@ -733,7 +717,7 @@ QWidget* DesktopSprite::buildOcrPage()
     m_ocrText->setPlaceholderText(
         QStringLiteral("还没有识别结果：点「识别剪贴板」，或「截图 OCR」框选图片文字…"));
     m_ocrText->setTabChangesFocus(true);
-    m_ocrText->setMinimumHeight(60);
+    m_ocrText->setMinimumHeight(150);
     lay->addWidget(m_ocrText, 1);
 
     auto* bottom = new QHBoxLayout;
@@ -760,7 +744,7 @@ QWidget* DesktopSprite::buildOcrPage()
     histHead->addWidget(UiStyle::muted(QStringLiteral("点击回填"), page));
     lay->addLayout(histHead);
     m_ocrHistory = new QListWidget(page);
-    m_ocrHistory->setFixedHeight(40);
+    m_ocrHistory->setFixedHeight(64);
     m_ocrHistory->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     lay->addWidget(m_ocrHistory);
 
@@ -823,7 +807,7 @@ QWidget* DesktopSprite::buildTranslatePage()
     m_src = new QPlainTextEdit(page);
     m_src->setPlaceholderText(QStringLiteral("输入或粘贴要翻译的文字，停顿后自动翻译；也可以点「截图翻译」…"));
     m_src->setTabChangesFocus(true);
-    m_src->setMinimumHeight(38);
+    m_src->setMinimumHeight(96);
     lay->addWidget(m_src, 1);
 
     auto* mid = new QHBoxLayout;
@@ -855,7 +839,7 @@ QWidget* DesktopSprite::buildTranslatePage()
     m_dst->setReadOnly(true);
     m_dst->setPlaceholderText(
         QStringLiteral("还没有译文：在上方输入原文，或点「粘贴」/「截图翻译」开始…"));
-    m_dst->setMinimumHeight(38);
+    m_dst->setMinimumHeight(110);
     lay->addWidget(m_dst, 1);
 
     auto* bottom = new QHBoxLayout;
@@ -878,7 +862,7 @@ QWidget* DesktopSprite::buildTranslatePage()
     histHead->addWidget(UiStyle::muted(QStringLiteral("点击回填"), page));
     lay->addLayout(histHead);
     m_transHistory = new QListWidget(page);
-    m_transHistory->setFixedHeight(36);
+    m_transHistory->setFixedHeight(56);
     m_transHistory->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     lay->addWidget(m_transHistory);
 

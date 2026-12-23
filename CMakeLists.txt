@@ -130,36 +130,64 @@ set(SNAPTRANS_GEN_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
 file(MAKE_DIRECTORY "${SNAPTRANS_GEN_DIR}/icons" "${SNAPTRANS_GEN_DIR}/sprite")
 set(SNAPTRANS_APP_ICONS "")
 set(SNAPTRANS_SPRITE_PNG "")
-if(Python3_Interpreter_FOUND)
-    foreach(_asset sprite-idle app-16 app-24 app-32 app-48 app-64 app-128 app-256)
-        if(_asset STREQUAL "sprite-idle")
-            set(_out "${SNAPTRANS_GEN_DIR}/sprite/sprite-idle.png")
-        else()
-            set(_out "${SNAPTRANS_GEN_DIR}/icons/${_asset}.png")
-        endif()
+# 解码 base64 资产：优先 Python3；缺失或解码失败时回退 certutil(Windows) /
+# base64(Unix)，保证无 Python 的构建环境也能内嵌精灵图与应用图标。
+find_program(SNAPTRANS_CERTUTIL_EXE certutil)
+find_program(SNAPTRANS_BASE64_EXE base64)
+foreach(_asset sprite-idle app-16 app-24 app-32 app-48 app-64 app-128 app-256)
+    if(_asset STREQUAL "sprite-idle")
+        set(_out "${SNAPTRANS_GEN_DIR}/sprite/sprite-idle.png")
+    else()
+        set(_out "${SNAPTRANS_GEN_DIR}/icons/${_asset}.png")
+    endif()
+    set(_src "${CMAKE_CURRENT_SOURCE_DIR}/assets/${_asset}.png.b64")
+    set(_decoded FALSE)
+    if(Python3_Interpreter_FOUND)
         execute_process(
             COMMAND "${Python3_EXECUTABLE}" -c
                 "import base64,sys; open(sys.argv[2],'wb').write(base64.b64decode(open(sys.argv[1]).read()))"
-                "${CMAKE_CURRENT_SOURCE_DIR}/assets/${_asset}.png.b64" "${_out}"
-            RESULT_VARIABLE _decode_result)
-        if(_decode_result EQUAL 0 AND EXISTS "${_out}")
-            if(_asset STREQUAL "sprite-idle")
-                set(SNAPTRANS_SPRITE_PNG "${_out}")
-            else()
-                list(APPEND SNAPTRANS_APP_ICONS "${_out}")
-            endif()
+                "${_src}" "${_out}" RESULT_VARIABLE _r)
+        if(_r EQUAL 0 AND EXISTS "${_out}")
+            set(_decoded TRUE)
         endif()
-    endforeach()
-    if(SNAPTRANS_APP_ICONS)
-        execute_process(COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/packaging/make_icons.py" ico
-            "${SNAPTRANS_GEN_DIR}/icons/app.ico" ${SNAPTRANS_APP_ICONS})
-        execute_process(COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/packaging/make_icons.py" icns
-            "${SNAPTRANS_GEN_DIR}/icons/app.icns" ${SNAPTRANS_APP_ICONS})
     endif()
-else()
-    message(WARNING "SnapTrans: Python3 not found, sprite/app icons skipped")
+    if(NOT _decoded AND WIN32 AND SNAPTRANS_CERTUTIL_EXE)
+        execute_process(COMMAND "${SNAPTRANS_CERTUTIL_EXE}" -decode "${_src}" "${_out}"
+                        RESULT_VARIABLE _r)
+        if(_r EQUAL 0 AND EXISTS "${_out}")
+            set(_decoded TRUE)
+        endif()
+    endif()
+    if(NOT _decoded AND SNAPTRANS_BASE64_EXE)
+        execute_process(COMMAND "${SNAPTRANS_BASE64_EXE}" -d "${_src}"
+                        OUTPUT_FILE "${_out}" RESULT_VARIABLE _r)
+        if(_r EQUAL 0 AND EXISTS "${_out}")
+            set(_decoded TRUE)
+        endif()
+    endif()
+    if(_decoded)
+        if(_asset STREQUAL "sprite-idle")
+            set(SNAPTRANS_SPRITE_PNG "${_out}")
+        else()
+            list(APPEND SNAPTRANS_APP_ICONS "${_out}")
+        endif()
+    else()
+        file(REMOVE "${_out}")
+        message(WARNING "SnapTrans: failed to decode assets/${_asset}.png.b64 "
+                        "(tried Python3 / certutil / base64)")
+    endif()
+endforeach()
+if(SNAPTRANS_APP_ICONS AND Python3_Interpreter_FOUND)
+    execute_process(COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/packaging/make_icons.py" ico
+        "${SNAPTRANS_GEN_DIR}/icons/app.ico" ${SNAPTRANS_APP_ICONS})
+    execute_process(COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/packaging/make_icons.py" icns
+        "${SNAPTRANS_GEN_DIR}/icons/app.icns" ${SNAPTRANS_APP_ICONS})
+endif()
+if(NOT SNAPTRANS_SPRITE_PNG)
+    message(WARNING "SnapTrans: sprite image missing; "
+                    "desktop sprite falls back to code drawing")
 endif()
 
 set(SNAPTRANS_EXTRA_SOURCES "")
@@ -214,7 +242,12 @@ endif()
 
 target_link_libraries(SnapTrans PRIVATE Qt6::Widgets Qt6::Network Qt6::Concurrent)
 if(WIN32)
-    target_link_libraries(SnapTrans PRIVATE dwmapi Qt6::EntryPoint)
+    target_link_libraries(SnapTrans PRIVATE dwmapi)
+    # Qt6Core 的 interface 会对 WIN32_EXECUTABLE 自动链接 entrypoint；
+    # Qt6::EntryPoint 仅在 EntryPointPrivate 包被加载过的 Qt 布局中存在。
+    if(TARGET Qt6::EntryPoint)
+        target_link_libraries(SnapTrans PRIVATE Qt6::EntryPoint)
+    endif()
 elseif(APPLE)
     # Carbon：全局热键；ApplicationServices：长截图自动滚动的 CGEvent 注入
     target_link_libraries(SnapTrans PRIVATE "-framework Carbon" "-framework ApplicationServices")

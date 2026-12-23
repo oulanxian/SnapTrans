@@ -34,23 +34,23 @@ const char kStyleSheet[] = R"QSS(
 /* ---------- 窗口与文字 ---------- */
 QWidget[appWindow="true"] { background: #EDF5F7; }
 
-QLabel[role="title"] { font-size: 19px; font-weight: 700; color: #14232B; background: transparent; }
-QLabel[role="panelTitle"] { font-size: 16px; font-weight: 700; color: #14232B; background: transparent; }
-QLabel[role="subtitle"] { font-size: 12px; color: #6E828C; background: transparent; }
-QLabel[role="section"] { font-size: 13px; font-weight: 600; color: #2E424C; background: transparent; }
-QLabel[role="hint"] { font-size: 12px; color: #6E828C; background: transparent; }
-QLabel[role="muted"] { font-size: 12px; color: #7E939E; background: transparent; }
+QLabel[role="title"] { font-size: 17px; font-weight: 700; color: #14232B; background: transparent; }
+QLabel[role="panelTitle"] { font-size: 15px; font-weight: 700; color: #14232B; background: transparent; }
+QLabel[role="subtitle"] { font-size: 11px; color: #6E828C; background: transparent; }
+QLabel[role="section"] { font-size: 12px; font-weight: 600; color: #2E424C; background: transparent; }
+QLabel[role="hint"] { font-size: 11px; color: #6E828C; background: transparent; }
+QLabel[role="muted"] { font-size: 11px; color: #7E939E; background: transparent; }
 QLabel[role="badge"] {
-    font-size: 11px; color: #0E6E8C; background: #E0F2F5;
-    border: 1px solid #BFE3EA; border-radius: 10px; padding: 2px 9px;
+    font-size: 10px; color: #0E6E8C; background: #E0F2F5;
+    border: 1px solid #BFE3EA; border-radius: 8px; padding: 1px 8px;
 }
-QLabel[role="status"] { font-size: 12px; color: #5F7681; background: transparent; }
+QLabel[role="status"] { font-size: 11px; color: #5F7681; background: transparent; }
 QLabel[role="status"][error="true"] { color: #D64545; }
 
 /* ---------- 按钮 ---------- */
 QPushButton {
-    background: #FFFFFF; color: #1C2B33; border: 1px solid #C9DCE2; border-radius: 6px;
-    padding: 5px 14px; min-height: 20px;
+    background: #FFFFFF; color: #1C2B33; border: 1px solid #C9DCE2; border-radius: 5px;
+    padding: 4px 12px; min-height: 16px;
 }
 QPushButton:hover { background: #EEF7F9; border-color: #8FC7D4; color: #0E6E8C; }
 QPushButton:pressed { background: #DFF0F4; border-color: #5FB0C4; }
@@ -77,8 +77,8 @@ QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QPlainTextEdit, QTextEdit {
     background: #FFFFFF; color: #1C2B33; border: 1px solid #C9DCE2; border-radius: 6px;
     selection-background-color: #1488A6; selection-color: #FFFFFF;
 }
-QLineEdit, QSpinBox, QDoubleSpinBox { padding: 4px 10px; min-height: 26px; }
-QPlainTextEdit, QTextEdit { padding: 6px; }
+QLineEdit, QSpinBox, QDoubleSpinBox { padding: 3px 10px; min-height: 24px; }
+QPlainTextEdit, QTextEdit { padding: 7px; }
 QLineEdit:hover, QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover,
 QPlainTextEdit:hover, QTextEdit:hover { border-color: #A5CBD6; }
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus,
@@ -88,11 +88,11 @@ QPlainTextEdit:disabled, QTextEdit:disabled {
     background: #EDF5F7; color: #93A8B0; border-color: #DEE9EC;
 }
 /* 下拉框本体：与输入框同高同圆角，右侧统一线性小三角 */
-QComboBox { padding: 4px 36px 4px 10px; min-height: 26px; border-radius: 8px; }
+QComboBox { padding: 3px 32px 3px 10px; min-height: 24px; border-radius: 6px; }
 QComboBox:on { border-color: #1488A6; }
 QComboBox::drop-down {
     subcontrol-origin: padding; subcontrol-position: center right;
-    width: 32px; border: none; background: transparent;
+    width: 28px; border: none; background: transparent;
 }
 /* 箭头不用 QSS image：::down-arrow 的 image 在 Fusion 下会被画到控件正中
    且不替代原生箭头（实测双箭头）；原生箭头在此关掉，改由 styleComboBox
@@ -101,17 +101,17 @@ QComboBox::down-arrow { image: none; width: 0; height: 0; }
 QComboBox QLineEdit { border: none; background: transparent; padding: 0; min-height: 0; }
 /* 下拉弹出层：白底圆角卡片（行渲染由 delegate 负责，此处只定容器） */
 QComboBox QAbstractItemView {
-    background: #FFFFFF; border: 1px solid #C9DCE2; border-radius: 12px; padding: 6px;
+    background: #FFFFFF; border: 1px solid #C9DCE2; border-radius: 10px; padding: 5px;
     outline: 0; selection-background-color: transparent; selection-color: #1C2B33;
 }
-QComboBox QAbstractItemView::item { padding: 0; min-height: 36px; border: none; }
+QComboBox QAbstractItemView::item { padding: 0; min-height: 30px; border: none; }
 QCheckBox { spacing: 7px; color: #24363F; background: transparent; }
 
 /* ---------- 桌面精灵小窗 ---------- */
-QFrame#spritePanel { background: #EDF5F7; border: 1px solid #CBE0E6; border-radius: 16px; }
+QFrame#spritePanel { background: #F4F8FA; border: 1px solid #CBE0E6; border-radius: 12px; }
 QFrame#spritePanel QLabel[role="section"] { font-size: 12px; font-weight: 600; }
 QFrame#spritePanel QPlainTextEdit {
-    background: #FFFFFF; border: 1px solid #DCE9ED; border-radius: 8px; padding: 7px;
+    background: #FFFFFF; border: 1px solid #DCE9ED; border-radius: 7px; padding: 8px;
 }
 QFrame#spritePanel QPlainTextEdit:focus { border: 1px solid #1488A6; }
 QFrame#spritePanel QPushButton { padding: 4px 11px; }
@@ -119,7 +119,7 @@ QFrame#spritePanel QPushButton[variant="primary"] { padding: 4px 13px; }
 QFrame#spritePanel QPushButton[variant="ghost"] { padding: 4px 9px; }
 QFrame#spritePanel QPushButton[segment="true"] {
     background: #E0EDF0; border: 1px solid transparent; color: #546E79;
-    padding: 5px 10px; font-weight: 600;
+    padding: 4px 12px; font-weight: 600;
 }
 QFrame#spritePanel QPushButton[segment="true"]:hover { background: #D2E5EA; color: #1C2B33; }
 QFrame#spritePanel QPushButton[segment="true"]:checked {
@@ -127,10 +127,10 @@ QFrame#spritePanel QPushButton[segment="true"]:checked {
 }
 
 /* ---------- 卡片与文本区 ---------- */
-QFrame#card { background: #FFFFFF; border: 1px solid #DCE9ED; border-radius: 10px; }
+QFrame#card { background: #FFFFFF; border: 1px solid #DCE9ED; border-radius: 8px; }
 QFrame#card QLabel { background: transparent; }
 QFrame#card QPlainTextEdit {
-    background: #F8FBFC; border: 1px solid #E2ECEF; border-radius: 8px; padding: 8px;
+    background: #F8FBFC; border: 1px solid #E2ECEF; border-radius: 7px; padding: 8px;
 }
 QFrame#card QPlainTextEdit:focus { background: #FFFFFF; border: 1px solid #1488A6; }
 
@@ -138,8 +138,8 @@ QFrame#card QPlainTextEdit:focus { background: #FFFFFF; border: 1px solid #1488A
 QTabWidget::pane { border: none; background: transparent; top: 2px; }
 QTabBar { background: transparent; }
 QTabBar::tab {
-    background: transparent; color: #546E79; padding: 8px 18px; margin-right: 6px;
-    border: 1px solid transparent; border-radius: 8px; min-width: 48px;
+    background: transparent; color: #546E79; padding: 6px 16px; margin-right: 4px;
+    border: 1px solid transparent; border-radius: 6px; min-width: 48px;
 }
 QTabBar::tab:hover { background: #E3EEF1; color: #1C2B33; }
 QTabBar::tab:selected {
@@ -148,20 +148,20 @@ QTabBar::tab:selected {
 
 /* ---------- 菜单 / 提示 ---------- */
 QMenu {
-    background: #FFFFFF; border: 1px solid #CBDEE4; border-radius: 12px;
-    padding: 6px; color: #1C2B33;
+    background: #FFFFFF; border: 1px solid #CBDEE4; border-radius: 10px;
+    padding: 5px; color: #1C2B33;
 }
 QMenu::item {
-    padding: 8px 28px 8px 62px; min-height: 20px; border-radius: 8px;
+    padding: 6px 26px 6px 54px; min-height: 16px; border-radius: 6px;
     background: transparent; color: #1C2B33;
 }
 QMenu::item:selected { background: #E2F1F5; color: #0E6E8C; }
 QMenu::item:checked { background: #D8EEF3; color: #0E6E8C; font-weight: 600; }
 QMenu::item:checked:selected { background: #C9E7EF; }
 QMenu::item:disabled { color: #9DB2BA; background: transparent; }
-QMenu::separator { height: 1px; background: #DFEBEE; margin: 5px 10px; }
-QMenu::icon { left: 34px; }
-QMenu::indicator { width: 16px; height: 16px; left: 12px; }
+QMenu::separator { height: 1px; background: #DFEBEE; margin: 4px 12px; }
+QMenu::icon { left: 28px; }
+QMenu::indicator { width: 14px; height: 14px; left: 10px; }
 QMenu::indicator:checked { border-image: url(__CHECK__) 0 0 0 0 stretch stretch; }
 QMenu::right-arrow { image: url(__CHEVRON_RIGHT__); width: 12px; height: 12px; right: 10px; }
 QToolTip { background: #1D2E36; color: #EFF6F8; border: none; padding: 5px 8px; }
@@ -209,8 +209,8 @@ public:
                    const QModelIndex& index) const override
     {
         QSize s = QStyledItemDelegate::sizeHint(option, index);
-        s.setHeight(36);
-        s.setWidth(s.width() + 44); // 左内边距 + 右侧对勾位
+        s.setHeight(30);
+        s.setWidth(s.width() + 38); // 左内边距 + 右侧对勾位
         return s;
     }
 
@@ -233,32 +233,32 @@ public:
         if (bg.isValid()) {
             painter->setPen(Qt::NoPen);
             painter->setBrush(bg);
-            painter->drawRoundedRect(r, 8, 8);
+            painter->drawRoundedRect(r, 6, 6);
         }
 
         const QColor textColor = !enabled ? QColor(0x9D, 0xB2, 0xBA)
                                  : current ? QColor(0x0E, 0x6E, 0x8C)
                                            : QColor(0x1C, 0x2B, 0x33);
-        int x = r.left() + 12;
+        int x = r.left() + 11;
         const QIcon icon = index.data(Qt::DecorationRole).value<QIcon>();
         if (!icon.isNull()) {
-            const QPixmap pm = icon.pixmap(QSize(18, 18),
+            const QPixmap pm = icon.pixmap(QSize(16, 16),
                                            enabled ? QIcon::Normal : QIcon::Disabled);
-            painter->drawPixmap(QPoint(x, r.center().y() - 9), pm);
-            x += 26;
+            painter->drawPixmap(QPoint(x, r.center().y() - 8), pm);
+            x += 22;
         }
         QFont font = option.font;
         font.setBold(current);
         painter->setFont(font);
         painter->setPen(textColor);
-        const QRect textRect(x, r.top(), r.right() - x - 30, r.height());
+        const QRect textRect(x, r.top(), r.right() - x - 26, r.height());
         painter->drawText(textRect, Qt::AlignVCenter | Qt::AlignLeft,
                           option.fontMetrics.elidedText(
                               index.data(Qt::DisplayRole).toString(),
                               Qt::ElideRight, textRect.width()));
         if (current) { // 右侧对勾
-            painter->translate(r.right() - 24, r.center().y() - 8);
-            painter->scale(16.0 / 24.0, 16.0 / 24.0);
+            painter->translate(r.right() - 22, r.center().y() - 7);
+            painter->scale(14.0 / 24.0, 14.0 / 24.0);
             QPen pen(QColor(0x14, 0x88, 0xA6), 2.4, Qt::SolidLine,
                      Qt::RoundCap, Qt::RoundJoin);
             painter->setPen(pen);
@@ -288,7 +288,7 @@ void updateComboArrow(QComboBox* combo, bool open)
                                          : QStringLiteral("chevron-down"),
                                     color, 14));
     arrow->setFixedSize(14, 14);
-    arrow->move(combo->width() - 23, (combo->height() - 14) / 2);
+    arrow->move(combo->width() - 21, (combo->height() - 14) / 2);
     arrow->raise();
     arrow->show();
 }
@@ -362,7 +362,7 @@ void styleComboBox(QComboBox* combo)
     // 选择器匹配不到，必须给 view 本体写显式样式（白底圆角卡片+细滚动条）。
     view->setStyleSheet(QStringLiteral(
         "QListView#snapComboView { background:#FFFFFF; border:1px solid #C9DCE2;"
-        "  border-radius:12px; padding:6px; outline:0; }"
+        "  border-radius:10px; padding:5px; outline:0; }"
         "QListView#snapComboView::item { border:none; padding:0; }"
         "QListView#snapComboView QScrollBar:vertical { background:transparent;"
         "  width:8px; margin:4px 2px; }"
@@ -439,12 +439,12 @@ void styleMenu(QMenu* menu, bool dark)
         QObject::connect(menu, &QMenu::aboutToShow, menu,
                          [menu] { refreshMenuCheckBadges(menu); });
     }
-    if (menu->minimumWidth() < 190)
-        menu->setMinimumWidth(190);
+    if (menu->minimumWidth() < 170)
+        menu->setMinimumWidth(170);
     auto* shadow = new QGraphicsDropShadowEffect(menu);
-    shadow->setBlurRadius(28);
-    shadow->setOffset(0, 8);
-    shadow->setColor(dark ? QColor(0, 0, 0, 150) : QColor(20, 50, 62, 65));
+    shadow->setBlurRadius(22);
+    shadow->setOffset(0, 5);
+    shadow->setColor(dark ? QColor(0, 0, 0, 140) : QColor(20, 50, 62, 55));
     menu->setGraphicsEffect(shadow);
     if (dark) {
         // 深色版与截图工具栏同风格；箭头/对勾小图由 apply() 生成的
@@ -455,17 +455,17 @@ void styleMenu(QMenu* menu, bool dark)
         const QString check = QDir(dir).filePath(QStringLiteral("check-light.png"));
         const QString arrow = QDir(dir).filePath(QStringLiteral("chevron-right-light.png"));
         menu->setStyleSheet(QStringLiteral(
-            "QMenu { background:#232833; border:1px solid #3D4454; border-radius:12px;"
-            "  padding:6px; color:#E8EDF4; }"
-            "QMenu::item { padding:8px 28px 8px 62px; min-height:20px; border-radius:8px;"
+            "QMenu { background:#232833; border:1px solid #3D4454; border-radius:10px;"
+            "  padding:5px; color:#E8EDF4; }"
+            "QMenu::item { padding:6px 26px 6px 54px; min-height:16px; border-radius:6px;"
             "  background:transparent; color:#E8EDF4; }"
             "QMenu::item:selected { background:#2E3B4A; color:#FFFFFF; }"
             "QMenu::item:checked { background:#1E4457; color:#7FD4F2; font-weight:600; }"
             "QMenu::item:checked:selected { background:#26536B; }"
             "QMenu::item:disabled { color:#7C8896; background:transparent; }"
-            "QMenu::separator { height:1px; background:#3D4454; margin:5px 10px; }"
-            "QMenu::icon { left:34px; }"
-            "QMenu::indicator { width:16px; height:16px; left:12px; }"
+            "QMenu::separator { height:1px; background:#3D4454; margin:4px 12px; }"
+            "QMenu::icon { left:28px; }"
+            "QMenu::indicator { width:14px; height:14px; left:10px; }"
             "QMenu::indicator:checked { border-image:url(%1) 0 0 0 0 stretch stretch; }"
             "QMenu::right-arrow { image:url(%2); width:12px; height:12px; right:10px; }")
                                 .arg(check, arrow));
@@ -478,17 +478,17 @@ void styleMenu(QMenu* menu, bool dark)
         const QString check = QDir(dir).filePath(QStringLiteral("check.png"));
         const QString arrow = QDir(dir).filePath(QStringLiteral("chevron-right.png"));
         menu->setStyleSheet(QStringLiteral(
-            "QMenu { background:#FFFFFF; border:1px solid #CBDEE4; border-radius:12px;"
-            "  padding:6px; color:#1C2B33; }"
-            "QMenu::item { padding:8px 28px 8px 62px; min-height:20px; border-radius:8px;"
+            "QMenu { background:#FFFFFF; border:1px solid #CBDEE4; border-radius:10px;"
+            "  padding:5px; color:#1C2B33; }"
+            "QMenu::item { padding:6px 26px 6px 54px; min-height:16px; border-radius:6px;"
             "  background:transparent; color:#1C2B33; }"
             "QMenu::item:selected { background:#E2F1F5; color:#0E6E8C; }"
             "QMenu::item:checked { background:#D8EEF3; color:#0E6E8C; font-weight:600; }"
             "QMenu::item:checked:selected { background:#C9E7EF; }"
             "QMenu::item:disabled { color:#9DB2BA; background:transparent; }"
-            "QMenu::separator { height:1px; background:#DFEBEE; margin:5px 10px; }"
-            "QMenu::icon { left:34px; }"
-            "QMenu::indicator { width:16px; height:16px; left:12px; }"
+            "QMenu::separator { height:1px; background:#DFEBEE; margin:4px 12px; }"
+            "QMenu::icon { left:28px; }"
+            "QMenu::indicator { width:14px; height:14px; left:10px; }"
             "QMenu::indicator:checked { border-image:url(%1) 0 0 0 0 stretch stretch; }"
             "QMenu::right-arrow { image:url(%2); width:12px; height:12px; right:10px; }")
                                 .arg(check, arrow));
@@ -505,7 +505,7 @@ void apply(QApplication& app)
                       QStringLiteral("PingFang SC"),
                       QStringLiteral("Noto Sans CJK SC"),
                       QStringLiteral("sans-serif")});
-    font.setPointSizeF(9.5);
+    font.setPointSizeF(9.0);
     app.setFont(font);
 
     QPalette pal;
