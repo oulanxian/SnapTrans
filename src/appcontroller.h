@@ -103,6 +103,7 @@ private:
     void handleTranslateImage(const QImage& image, const QPoint& at);
     PinWindow* pinAndWire(const QImage& image, const QPoint& at);
     void startLongCapture(const QRect& selectionGlobal, QScreen* screen);
+    void startGifRecord(const QRect& selectionGlobal, QScreen* screen);
     void showLongCaptureResult(const QImage& image, const QPoint& at);
     void runCloudSync(const CloudSyncSettings& settings);
     void refreshAutoSync();

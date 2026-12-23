@@ -42,10 +42,13 @@ private:
     QPoint toPhysical(const QPointF& logical) const; // 本地逻辑坐标 -> shot 物理像素
     void pick(bool rgbFormat);
     void cancel();
+    QRect historySwatchRect(int i) const; // 第 i 个历史色块的屏幕区域（卡片坐标系）
 
     QImage m_shot;          // 物理像素整屏图（DPR 已抹平）
     QPoint m_cursorPhys;    // 当前取色像素（物理坐标）
     bool m_done = false;    // 信号防重入
+    QList<QColor> m_history; // 最近拾取的颜色（持久化 colorhistory.json）
+    QRect m_cardRect;       // 最近一帧卡片区域（历史色块命中检测用）
 
     static constexpr int kGridHalf = 7;   // 放大镜半径（像素数），网格 15x15
     static constexpr int kCell = 11;      // 放大镜每格边长（逻辑像素）

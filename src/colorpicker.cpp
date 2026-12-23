@@ -1,9 +1,16 @@
 #include "colorpicker.h"
 
+#include "appsettings.h"
+
 #include <QClipboard>
 #include <QCursor>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QFontMetrics>
 #include <QGuiApplication>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
@@ -16,6 +23,7 @@ const QColor kBarBorder(57, 64, 79);    // #39404F
 const QColor kInk(232, 237, 244);       // #E8EDF4
 const QColor kMuted(160, 170, 188);
 const QColor kAccent(69, 200, 232);     // 蓝青点缀
+constexpr int kMaxHistory = 12;
 
 QString hexOf(const QColor& c)
 {
@@ -24,6 +32,37 @@ QString hexOf(const QColor& c)
         .arg(c.green(), 2, 16, QLatin1Char('0'))
         .arg(c.blue(), 2, 16, QLatin1Char('0'))
         .toUpper();
+}
+
+QString historyFilePath()
+{
+    return QFileInfo(AppSettings().configPath()).absolutePath()
+           + QStringLiteral("/colorhistory.json");
+}
+
+QList<QColor> loadHistory()
+{
+    QList<QColor> out;
+    QFile f(historyFilePath());
+    if (!f.open(QIODevice::ReadOnly))
+        return out;
+    const QJsonArray arr = QJsonDocument::fromJson(f.readAll()).array();
+    for (const QJsonValue& v : arr) {
+        const QColor c(v.toString());
+        if (c.isValid())
+            out.append(c);
+    }
+    return out;
+}
+
+void saveHistory(const QList<QColor>& colors)
+{
+    QJsonArray arr;
+    for (const QColor& c : colors)
+        arr.append(c.name());
+    QFile f(historyFilePath());
+    if (f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        f.write(QJsonDocument(arr).toJson(QJsonDocument::Compact));
 }
 } // namespace
 
@@ -48,6 +87,7 @@ ColorPickerOverlay::ColorPickerOverlay(const QImage& shot, QScreen* screen, QWid
     // 初始取色点：光标当前所在像素（钳制到图内），无图时为原点
     const QPointF local = mapFromGlobal(QCursor::pos());
     m_cursorPhys = m_shot.isNull() ? QPoint(0, 0) : toPhysical(local);
+    m_history = loadHistory();
 
     show();
     raise();
@@ -85,6 +125,12 @@ void ColorPickerOverlay::pick(bool rgbFormat)
         : hexOf(c);
     if (QClipboard* cb = QGuiApplication::clipboard())
         cb->setText(text);
+    // 取色历史：去重后放最前，超出上限丢弃最旧的
+    m_history.removeAll(c);
+    m_history.prepend(c);
+    while (m_history.size() > kMaxHistory)
+        m_history.removeLast();
+    saveHistory(m_history);
     emit picked(c);
     close();
     deleteLater();
@@ -114,6 +160,20 @@ void ColorPickerOverlay::mouseMoveEvent(QMouseEvent* ev)
 void ColorPickerOverlay::mousePressEvent(QMouseEvent* ev)
 {
     if (ev->button() == Qt::LeftButton) {
+        // 先看是否点中历史色块：复制该色 HEX 并结束
+        const QPoint pos = ev->position().toPoint();
+        for (int i = 0; i < m_history.size(); ++i) {
+            if (historySwatchRect(i).adjusted(-2, -2, 2, 2).contains(pos)) {
+                const QColor c = m_history.at(i);
+                if (QClipboard* cb = QGuiApplication::clipboard())
+                    cb->setText(hexOf(c));
+                emit picked(c);
+                m_done = true;
+                close();
+                deleteLater();
+                return;
+            }
+        }
         m_cursorPhys = toPhysical(ev->position());
         pick(ev->modifiers() & Qt::ShiftModifier);
     } else if (ev->button() == Qt::RightButton) {
@@ -169,13 +229,14 @@ void ColorPickerOverlay::paintEvent(QPaintEvent*)
     const int gridSide = (kGridHalf * 2 + 1) * kCell;
     const int pad = 10;
     const int infoH = 58;
+    const int histH = m_history.isEmpty() ? 0 : 30;
     // 卡片宽度按底部提示文案实测加宽，避免右端截断（不同字体度量下都完整）
     QFont hintFont = font();
     hintFont.setPixelSize(12);
     const QString hint = QStringLiteral("单击复制 HEX · Shift+单击复制 RGB · Esc 取消");
     const int hintW = QFontMetrics(hintFont).horizontalAdvance(hint);
     const int cardW = qMax(gridSide, hintW) + pad * 2;
-    const QSize cardSize(cardW, gridSide + infoH + pad * 2);
+    const QSize cardSize(cardW, gridSide + infoH + histH + pad * 2);
     QPoint cardPos(qRound(cursorLocal.x()) + 24, qRound(cursorLocal.y()) + 24);
     if (cardPos.x() + cardSize.width() > width() - 8)
         cardPos.setX(qRound(cursorLocal.x()) - 24 - cardSize.width());
@@ -184,6 +245,7 @@ void ColorPickerOverlay::paintEvent(QPaintEvent*)
     cardPos.setX(qBound(8, cardPos.x(), qMax(8, width() - cardSize.width() - 8)));
     cardPos.setY(qBound(8, cardPos.y(), qMax(8, height() - cardSize.height() - 8)));
     const QRect card(cardPos, cardSize);
+    m_cardRect = card;
 
     p.setPen(QPen(kBarBorder, 1));
     p.setBrush(QColor(kBarBg.red(), kBarBg.green(), kBarBg.blue(), 242));
@@ -247,4 +309,37 @@ void ColorPickerOverlay::paintEvent(QPaintEvent*)
     p.setFont(hintFont);
     p.drawText(QRect(card.x() + pad, card.bottom() - pad - 16, card.width() - pad * 2, 16),
                Qt::AlignLeft | Qt::AlignVCenter, hint);
+
+    // 历史色块行：最近拾取的颜色，点击即复制
+    if (!m_history.isEmpty()) {
+        const int sw = 18;
+        const int gap = 6;
+        const int rowW = m_history.size() * sw + (m_history.size() - 1) * gap;
+        int x = card.center().x() - rowW / 2;
+        const int y = card.bottom() - pad - 14;
+        QFont lbl = font();
+        lbl.setPixelSize(10);
+        p.setFont(lbl);
+        p.setPen(kMuted);
+        p.drawText(QRect(card.x() + pad, y - 14, 120, 12), Qt::AlignLeft | Qt::AlignVCenter,
+                   QStringLiteral("最近"));
+        for (int i = 0; i < m_history.size(); ++i) {
+            p.setPen(QPen(kBarBorder, 1));
+            p.setBrush(m_history.at(i));
+            p.drawRoundedRect(QRect(x, y, sw, sw), 4, 4);
+            x += sw + gap;
+        }
+    }
+}
+
+QRect ColorPickerOverlay::historySwatchRect(int i) const
+{
+    if (i < 0 || i >= m_history.size() || !m_cardRect.isValid())
+        return {};
+    const int sw = 18;
+    const int gap = 6;
+    const int rowW = m_history.size() * sw + (m_history.size() - 1) * gap;
+    const int x = m_cardRect.center().x() - rowW / 2 + i * (sw + gap);
+    const int y = m_cardRect.bottom() - 10 - 14;
+    return {x, y, sw, sw};
 }

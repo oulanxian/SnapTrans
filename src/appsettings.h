@@ -37,6 +37,8 @@ public:
     // 常规
     QString language = QStringLiteral("system");        // system | zh | en
     bool desktopSprite = true;                          // 显示桌面精灵（右下角悬浮小助手）
+    QString accent = QStringLiteral("teal");            // 强调色主题：teal|indigo|violet|green|graphite
+    bool hideWindowsOnCapture = false;                  // 截图时自动隐藏桌面精灵与贴图
     // off | user（当前用户自启）| admin（Windows 计划任务，免 UAC）。
     // 非法值原样保留（不归一化为 off），由 SystemOptions::applyAutoStart
     // 报错且不触碰现有自启项，避免写错就删掉自启。

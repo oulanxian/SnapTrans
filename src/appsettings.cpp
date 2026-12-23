@@ -325,6 +325,15 @@ void AppSettings::load()
     desktopSprite = parseBool(readKey(s, QStringLiteral("System"),
                                       QStringLiteral("desktopSprite"), desktopSprite),
                               true);
+    accent = str(QStringLiteral("System"), QStringLiteral("accent"), accent).toLower();
+    if (accent != QLatin1String("teal") && accent != QLatin1String("indigo")
+        && accent != QLatin1String("violet") && accent != QLatin1String("green")
+        && accent != QLatin1String("graphite"))
+        accent = QStringLiteral("teal");
+    hideWindowsOnCapture = parseBool(readKey(s, QStringLiteral("System"),
+                                             QStringLiteral("hideWindowsOnCapture"),
+                                             hideWindowsOnCapture),
+                                     false);
     // autoStart：合法值归一化大小写；非法值原样保留，applyAutoStart 报错且不删现有自启。
     {
         const QString raw = str(QStringLiteral("System"), QStringLiteral("autoStart"), autoStart);
@@ -441,6 +450,9 @@ bool AppSettings::sync(QString* error) const
         {QStringLiteral("System"), QStringLiteral("language"), language},
         {QStringLiteral("System"), QStringLiteral("desktopSprite"),
          desktopSprite ? QStringLiteral("true") : QStringLiteral("false")},
+        {QStringLiteral("System"), QStringLiteral("accent"), accent},
+        {QStringLiteral("System"), QStringLiteral("hideWindowsOnCapture"),
+         hideWindowsOnCapture ? QStringLiteral("true") : QStringLiteral("false")},
         {QStringLiteral("System"), QStringLiteral("autoStart"), autoStart},
         {QStringLiteral("System"), QStringLiteral("autoBackupConfig"),
          autoBackupConfig ? QStringLiteral("true") : QStringLiteral("false")},

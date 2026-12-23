@@ -537,6 +537,28 @@ void SettingsDialog::buildGeneralTab()
             "关闭后，截图工具栏的 OCR / 截图翻译会改用独立结果窗口。"));
         body->addWidget(m_desktopSprite);
 
+        // 强调色主题 + 截图时隐藏自有窗口
+        auto* accentRow = new QHBoxLayout;
+        accentRow->setSpacing(8);
+        m_accentCombo = new QComboBox(page);
+        const std::pair<const char*, const char*> accents[] = {
+            {"teal", "蓝青（默认）"}, {"indigo", "靛蓝"}, {"violet", "紫罗兰"},
+            {"green", "松绿"}, {"graphite", "石墨"},
+        };
+        for (const auto& [key, label] : accents)
+            m_accentCombo->addItem(QString::fromUtf8(label), QString::fromLatin1(key));
+        if (int i = m_accentCombo->findData(m_settings->accent); i >= 0)
+            m_accentCombo->setCurrentIndex(i);
+        accentRow->addWidget(UiStyle::section(QStringLiteral("强调色"), page), 0, Qt::AlignVCenter);
+        accentRow->addWidget(m_accentCombo);
+        accentRow->addStretch(1);
+        body->addLayout(accentRow);
+
+        m_hideOnCapture = new QCheckBox(
+            QStringLiteral("截图时自动隐藏桌面精灵与贴图（截完恢复）"), page);
+        m_hideOnCapture->setChecked(m_settings->hideWindowsOnCapture);
+        body->addWidget(m_hideOnCapture);
+
         QString spriteHint = QStringLiteral(
             "• 应用自身界面目前为中文；系统文件对话框语言随“显示语言”切换。\n"
             "• 桌面精灵小窗支持 OCR 剪贴板图片、截图 OCR / 截图翻译结果直接显示，以及文字翻译。\n");
@@ -626,6 +648,10 @@ void SettingsDialog::buildGeneralTab()
     connect(m_autoStart, &QComboBox::currentIndexChanged, this,
             [this] { scheduleSave(); });
     connect(m_desktopSprite, &QCheckBox::toggled, this,
+            [this] { scheduleSave(); });
+    connect(m_accentCombo, &QComboBox::currentIndexChanged, this,
+            [this] { scheduleSave(); });
+    connect(m_hideOnCapture, &QCheckBox::toggled, this,
             [this] { scheduleSave(); });
     connect(m_autoBackup, &QCheckBox::toggled, this,
             [this] { scheduleSave(); });
@@ -1354,6 +1380,8 @@ bool SettingsDialog::isDirty() const
     auto key = [](QPushButton* b) { return static_cast<KeyCaptureButton*>(b)->value(); };
     return m_language->currentData().toString() != m_initial.language
         || m_desktopSprite->isChecked() != m_initial.desktopSprite
+        || m_accentCombo->currentData().toString() != m_initial.accent
+        || m_hideOnCapture->isChecked() != m_initial.hideWindowsOnCapture
         || m_autoStart->currentData().toString() != m_initial.autoStart
         || m_autoBackup->isChecked() != m_initial.autoBackupConfig
         || key(m_snipKeyBtn) != m_initial.hotkeySnip
@@ -1598,6 +1626,9 @@ bool SettingsDialog::commitSave()
     };
     apply(merged.language, m_language->currentData().toString(), m_initial.language);
     apply(merged.desktopSprite, m_desktopSprite->isChecked(), m_initial.desktopSprite);
+    apply(merged.accent, m_accentCombo->currentData().toString(), m_initial.accent);
+    apply(merged.hideWindowsOnCapture, m_hideOnCapture->isChecked(),
+          m_initial.hideWindowsOnCapture);
     apply(merged.autoStart, m_autoStart->currentData().toString(), m_initial.autoStart);
     apply(merged.autoBackupConfig, m_autoBackup->isChecked(), m_initial.autoBackupConfig);
     apply(merged.hotkeySnip, static_cast<KeyCaptureButton*>(m_snipKeyBtn)->value(),

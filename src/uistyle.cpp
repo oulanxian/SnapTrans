@@ -41,7 +41,7 @@ QLabel[role="section"] { font-size: 12px; font-weight: 600; color: #2E424C; back
 QLabel[role="hint"] { font-size: 11px; color: #6E828C; background: transparent; }
 QLabel[role="muted"] { font-size: 11px; color: #7E939E; background: transparent; }
 QLabel[role="badge"] {
-    font-size: 10px; color: #0E6E8C; background: #E0F2F5;
+    font-size: 10px; color: __ACC_D__; background: #E0F2F5;
     border: 1px solid #BFE3EA; border-radius: 8px; padding: 1px 8px;
 }
 QLabel[role="status"] { font-size: 11px; color: #5F7681; background: transparent; }
@@ -52,18 +52,18 @@ QPushButton {
     background: #FFFFFF; color: #1C2B33; border: 1px solid #C9DCE2; border-radius: 5px;
     padding: 4px 12px; min-height: 16px;
 }
-QPushButton:hover { background: #EEF7F9; border-color: #8FC7D4; color: #0E6E8C; }
+QPushButton:hover { background: #EEF7F9; border-color: #8FC7D4; color: __ACC_D__; }
 QPushButton:pressed { background: #DFF0F4; border-color: #5FB0C4; }
-QPushButton:focus { border-color: #1488A6; }
-QPushButton[capture="true"] { font-weight: 600; color: #0E6E8C; background: #F4FAFB; }
+QPushButton:focus { border-color: __ACC__; }
+QPushButton[capture="true"] { font-weight: 600; color: __ACC_D__; background: #F4FAFB; }
 QPushButton[capture="true"]:hover { background: #E8F4F7; }
-QPushButton[listening="true"] { background: #E2F1F5; border-color: #1488A6; color: #0E6E8C; }
+QPushButton[listening="true"] { background: #E2F1F5; border-color: __ACC__; color: __ACC_D__; }
 QPushButton:disabled { background: #F5F7FA; border-color: #DEE9EC; color: #9DB2BA; }
 QPushButton[variant="primary"] {
-    background: #1488A6; border-color: #1488A6; color: #FFFFFF; font-weight: 600;
+    background: __ACC__; border-color: __ACC__; color: #FFFFFF; font-weight: 600;
 }
-QPushButton[variant="primary"]:hover { background: #117A96; border-color: #117A96; color: #FFFFFF; }
-QPushButton[variant="primary"]:pressed { background: #0C6580; border-color: #0C6580; color: #FFFFFF; }
+QPushButton[variant="primary"]:hover { background: __ACC_H__; border-color: __ACC_H__; color: #FFFFFF; }
+QPushButton[variant="primary"]:pressed { background: __ACC_P__; border-color: __ACC_P__; color: #FFFFFF; }
 QPushButton[variant="primary"]:disabled {
     background: #A9D2DE; border-color: #A9D2DE; color: #FFFFFF;
 }
@@ -75,21 +75,21 @@ QPushButton[variant="ghost"]:disabled { background: transparent; border-color: t
 /* ---------- 输入控件 ---------- */
 QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QPlainTextEdit, QTextEdit {
     background: #FFFFFF; color: #1C2B33; border: 1px solid #C9DCE2; border-radius: 6px;
-    selection-background-color: #1488A6; selection-color: #FFFFFF;
+    selection-background-color: __ACC__; selection-color: #FFFFFF;
 }
 QLineEdit, QSpinBox, QDoubleSpinBox { padding: 3px 10px; min-height: 24px; }
 QPlainTextEdit, QTextEdit { padding: 7px; }
 QLineEdit:hover, QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover,
 QPlainTextEdit:hover, QTextEdit:hover { border-color: #A5CBD6; }
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus,
-QPlainTextEdit:focus, QTextEdit:focus { border: 1px solid #1488A6; }
+QPlainTextEdit:focus, QTextEdit:focus { border: 1px solid __ACC__; }
 QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled,
 QPlainTextEdit:disabled, QTextEdit:disabled {
     background: #EDF5F7; color: #93A8B0; border-color: #DEE9EC;
 }
 /* 下拉框本体：与输入框同高同圆角，右侧统一线性小三角 */
 QComboBox { padding: 3px 32px 3px 10px; min-height: 24px; border-radius: 6px; }
-QComboBox:on { border-color: #1488A6; }
+QComboBox:on { border-color: __ACC__; }
 QComboBox::drop-down {
     subcontrol-origin: padding; subcontrol-position: center right;
     width: 28px; border: none; background: transparent;
@@ -113,7 +113,7 @@ QFrame#spritePanel QLabel[role="section"] { font-size: 12px; font-weight: 600; }
 QFrame#spritePanel QPlainTextEdit {
     background: #FFFFFF; border: 1px solid #DCE9ED; border-radius: 7px; padding: 8px;
 }
-QFrame#spritePanel QPlainTextEdit:focus { border: 1px solid #1488A6; }
+QFrame#spritePanel QPlainTextEdit:focus { border: 1px solid __ACC__; }
 QFrame#spritePanel QPushButton { padding: 4px 11px; }
 QFrame#spritePanel QPushButton[variant="primary"] { padding: 4px 13px; }
 QFrame#spritePanel QPushButton[variant="ghost"] { padding: 4px 9px; }
@@ -123,7 +123,7 @@ QFrame#spritePanel QPushButton[segment="true"] {
 }
 QFrame#spritePanel QPushButton[segment="true"]:hover { background: #D2E5EA; color: #1C2B33; }
 QFrame#spritePanel QPushButton[segment="true"]:checked {
-    background: #FFFFFF; border: 1px solid #8FC7D4; color: #0E6E8C;
+    background: #FFFFFF; border: 1px solid #8FC7D4; color: __ACC_D__;
 }
 
 /* ---------- 卡片与文本区 ---------- */
@@ -132,7 +132,7 @@ QFrame#card QLabel { background: transparent; }
 QFrame#card QPlainTextEdit {
     background: #F8FBFC; border: 1px solid #E2ECEF; border-radius: 7px; padding: 8px;
 }
-QFrame#card QPlainTextEdit:focus { background: #FFFFFF; border: 1px solid #1488A6; }
+QFrame#card QPlainTextEdit:focus { background: #FFFFFF; border: 1px solid __ACC__; }
 
 /* ---------- 标签页 ---------- */
 QTabWidget::pane { border: none; background: transparent; top: 2px; }
@@ -143,7 +143,7 @@ QTabBar::tab {
 }
 QTabBar::tab:hover { background: #E3EEF1; color: #1C2B33; }
 QTabBar::tab:selected {
-    background: #FFFFFF; color: #1488A6; font-weight: 600; border: 1px solid #CFE2E8;
+    background: #FFFFFF; color: __ACC__; font-weight: 600; border: 1px solid #CFE2E8;
 }
 
 /* ---------- 菜单 / 提示 ---------- */
@@ -155,8 +155,8 @@ QMenu::item {
     padding: 6px 26px 6px 54px; min-height: 16px; border-radius: 6px;
     background: transparent; color: #1C2B33;
 }
-QMenu::item:selected { background: #E2F1F5; color: #0E6E8C; }
-QMenu::item:checked { background: #D8EEF3; color: #0E6E8C; font-weight: 600; }
+QMenu::item:selected { background: #E2F1F5; color: __ACC_D__; }
+QMenu::item:checked { background: #D8EEF3; color: __ACC_D__; font-weight: 600; }
 QMenu::item:checked:selected { background: #C9E7EF; }
 QMenu::item:disabled { color: #9DB2BA; background: transparent; }
 QMenu::separator { height: 1px; background: #DFEBEE; margin: 4px 12px; }
@@ -181,7 +181,7 @@ QPushButton[variant="icon"] {
     background: transparent; border: 1px solid transparent; border-radius: 6px;
     padding: 4px 8px; color: #546E79;
 }
-QPushButton[variant="icon"]:hover { background: #E3EEF1; color: #0E6E8C; }
+QPushButton[variant="icon"]:hover { background: #E3EEF1; color: __ACC_D__; }
 QPushButton[variant="icon"]:pressed { background: #D5E6EA; }
 QPushButton[variant="icon"]:disabled { color: #A9BCC2; background: transparent; }
 )QSS";
@@ -482,8 +482,8 @@ void styleMenu(QMenu* menu, bool dark)
             "  padding:5px; color:#1C2B33; }"
             "QMenu::item { padding:6px 26px 6px 54px; min-height:16px; border-radius:6px;"
             "  background:transparent; color:#1C2B33; }"
-            "QMenu::item:selected { background:#E2F1F5; color:#0E6E8C; }"
-            "QMenu::item:checked { background:#D8EEF3; color:#0E6E8C; font-weight:600; }"
+            "QMenu::item:selected { background:#E2F1F5; color:__ACC_D__; }"
+            "QMenu::item:checked { background:#D8EEF3; color:__ACC_D__; font-weight:600; }"
             "QMenu::item:checked:selected { background:#C9E7EF; }"
             "QMenu::item:disabled { color:#9DB2BA; background:transparent; }"
             "QMenu::separator { height:1px; background:#DFEBEE; margin:4px 12px; }"
@@ -494,6 +494,33 @@ void styleMenu(QMenu* menu, bool dark)
                                 .arg(check, arrow));
     }
 }
+
+namespace {
+
+// 强调色预设与运行时状态：setAccent 重建调色板与 QSS，全部窗口即时生效。
+struct AccentTheme {
+    const char* name;
+    const char* label;
+    quint32 rgb;
+};
+const AccentTheme kAccents[] = {
+    {"teal", "蓝青（默认）", 0x1488A6},
+    {"indigo", "靛蓝", 0x5B5BD6},
+    {"violet", "紫罗兰", 0x8B5CF6},
+    {"green", "松绿", 0x2F9E6E},
+    {"graphite", "石墨", 0x5A6472},
+};
+QString g_accentName = QStringLiteral("teal");
+
+const AccentTheme* accentFor(const QString& name)
+{
+    for (const AccentTheme& a : kAccents)
+        if (name == QLatin1String(a.name))
+            return &a;
+    return &kAccents[0];
+}
+
+} // namespace
 
 void apply(QApplication& app)
 {
@@ -508,11 +535,19 @@ void apply(QApplication& app)
     font.setPointSizeF(9.0);
     app.setFont(font);
 
+    setAccent(app, g_accentName);
+}
+
+void setAccent(QApplication& app, const QString& name)
+{
+    const AccentTheme* theme = accentFor(name);
+    g_accentName = QLatin1String(theme->name);
+    const QColor accent(theme->rgb);
+
     QPalette pal;
     const QColor window(0xED, 0xF5, 0xF7);
     const QColor base(0xFF, 0xFF, 0xFF);
     const QColor text(0x1C, 0x2B, 0x33);
-    const QColor accent(0x14, 0x88, 0xA6);
     pal.setColor(QPalette::Window, window);
     pal.setColor(QPalette::WindowText, text);
     pal.setColor(QPalette::Base, base);
@@ -553,9 +588,14 @@ void apply(QApplication& app)
         return path; // QSS url() 用本地路径，file:// 形式 Qt 不加载
     };
     QString qss = QString::fromUtf8(kStyleSheet);
+    // 强调色占位符：hover/pressed 由基础色加深派生，保证任何预设下对比关系一致
+    qss.replace(QStringLiteral("__ACC_D__"), accent.darker(135).name());
+    qss.replace(QStringLiteral("__ACC_P__"), accent.darker(155).name());
+    qss.replace(QStringLiteral("__ACC_H__"), accent.darker(112).name());
+    qss.replace(QStringLiteral("__ACC__"), accent.name());
     qss.replace(QStringLiteral("__CHEVRON_UP__"),
                 asset(QStringLiteral("chevron-up.png"),
-                      QStringLiteral("chevron-up"), QColor(0x14, 0x88, 0xA6)));
+                      QStringLiteral("chevron-up"), accent));
     qss.replace(QStringLiteral("__CHEVRON_DISABLED__"),
                 asset(QStringLiteral("chevron-down-disabled.png"),
                       QStringLiteral("chevron-down"), QColor(0xB9, 0xCE, 0xD6)));
@@ -566,8 +606,7 @@ void apply(QApplication& app)
                 asset(QStringLiteral("chevron-down.png"),
                       QStringLiteral("chevron-down"), QColor(0x54, 0x6E, 0x79)));
     qss.replace(QStringLiteral("__CHECK__"),
-                asset(QStringLiteral("check.png"), QStringLiteral("check"),
-                      QColor(0x14, 0x88, 0xA6)));
+                asset(QStringLiteral("check.png"), QStringLiteral("check"), accent));
     // 深色菜单变体（styleMenu dark 引用同一目录）
     asset(QStringLiteral("check-light.png"), QStringLiteral("check"),
           QColor(0x7F, 0xD4, 0xF2));
@@ -580,6 +619,11 @@ void apply(QApplication& app)
         app.setProperty("snapDropdownPolisher", true);
         app.installEventFilter(new DropdownPolisher(&app));
     }
+}
+
+QString accentName()
+{
+    return g_accentName;
 }
 
 namespace {

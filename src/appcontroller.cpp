@@ -5,6 +5,7 @@
 #include "cloudsync.h"
 #include "colorpicker.h"
 #include "desktopsprite.h"
+#include "gifrecorder.h"
 #include "glossary.h"
 #include "longcapture.h"
 #include "hotkeys.h"
@@ -40,6 +41,7 @@
 #include <QScrollArea>
 #include <QVBoxLayout>
 #include <QMenu>
+#include <QRegularExpression>
 #include <QMouseEvent>
 #include <QMimeData>
 #include <QNetworkProxyFactory>
@@ -575,9 +577,21 @@ void AppController::startSnipOverlay()
         screen = QGuiApplication::primaryScreen();
     if (!screen)
         return;
+    // 按设置临时隐藏桌面精灵与全部贴图，避免截进画面；结束后恢复
+    const bool hideOwn = m_settings.hideWindowsOnCapture;
+    if (hideOwn) {
+        if (m_sprite && m_settings.desktopSprite && m_sprite->isVisible())
+            m_sprite->hide();
+        PinWindow::setAllVisible(false);
+    }
     m_overlay = new CaptureOverlay(screen, &m_settings);
-    connect(m_overlay, &CaptureOverlay::finished, this, [this] {
+    connect(m_overlay, &CaptureOverlay::finished, this, [this, hideOwn] {
         m_overlay = nullptr; // 对象在 finish() 中已 deleteLater
+        if (hideOwn) {
+            if (m_sprite && m_settings.desktopSprite)
+                m_sprite->showSprite();
+            PinWindow::setAllVisible(true);
+        }
     });
     connect(m_overlay, &CaptureOverlay::ocrRequested, this,
             &AppController::handleOcrImage);
@@ -589,6 +603,8 @@ void AppController::startSnipOverlay()
             &AppController::onCaptureCompleted);
     connect(m_overlay, &CaptureOverlay::longCaptureRequested, this,
             &AppController::startLongCapture);
+    connect(m_overlay, &CaptureOverlay::recordRequested, this,
+            &AppController::startGifRecord);
 }
 
 void AppController::pinClipboardRequested()
@@ -616,6 +632,24 @@ void AppController::pinClipboardRequested()
         }
     }
     if (img.isNull()) {
+        // 无图像时尝试文本/颜色值贴图（Snipaste 行为）：#RRGGBB 贴纯色块，
+        // 其他文本渲染成白底卡片贴出
+        const QString text = md ? md->text().trimmed() : QString();
+        if (!text.isEmpty()) {
+            static const QRegularExpression hexColor(
+                QStringLiteral("^#?([0-9A-Fa-f]{6})$"));
+            const auto m = hexColor.match(text);
+            if (m.hasMatch()) {
+                const QColor c(QStringLiteral("#") + m.captured(1));
+                QImage block(112, 72, QImage::Format_ARGB32);
+                block.fill(c);
+                pinAndWire(block, QCursor::pos());
+                return;
+            }
+            if (PinWindow::textImage(text, &img))
+                pinAndWire(img, QCursor::pos());
+            return;
+        }
         if (m_tray)
             m_tray->showMessage(QStringLiteral("SnapTrans"),
                                 QStringLiteral("剪贴板中没有图像。先复制一张图片再按 %1。")
@@ -731,6 +765,9 @@ void AppController::applyReload(bool silent)
         const QSignalBlocker blocker(m_spriteAction);
         m_spriteAction->setChecked(m_settings.desktopSprite);
     }
+    // 强调色主题：配置变化时重建全局 QSS 与调色板（全部窗口即时生效）
+    if (QApplication* app = qobject_cast<QApplication*>(QCoreApplication::instance()))
+        UiStyle::setAccent(*app, m_settings.accent);
     applyLanguage();
     applyProxy();
     // 用户主动重载/保存：允许提权完成自启变更，结果汇总提示，不再静默报成功。
@@ -966,6 +1003,18 @@ void AppController::startLongCapture(const QRect& selectionGlobal, QScreen* scre
                                 QStringLiteral("已取消长截图。"),
                                 QSystemTrayIcon::Information, 2000);
     });
+}
+
+void AppController::startGifRecord(const QRect& selectionGlobal, QScreen* screen)
+{
+    auto* rec = new GifRecorderUi(selectionGlobal, screen);
+    connect(rec, &GifRecorderUi::finished, this, [this] {
+        if (m_tray)
+            m_tray->showMessage(QStringLiteral("SnapTrans GIF 录制"),
+                                QStringLiteral("GIF 录制会话已结束。"),
+                                QSystemTrayIcon::Information, 2000);
+    });
+    rec->startFraming();
 }
 
 void AppController::showLongCaptureResult(const QImage& image, const QPoint& at)

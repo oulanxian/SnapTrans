@@ -49,6 +49,11 @@ public:
     void setClickThrough(bool on);
     bool isClickThrough() const { return m_clickThrough; }
 
+    // 文本渲染为贴图卡片（白底黑字、自动换行）；颜色值/文本贴图共用
+    static bool textImage(const QString& text, QImage* out);
+    // 批量显示/隐藏所有贴图（截图时避免截进画面用）
+    static void setAllVisible(bool visible);
+
     QString group() const { return m_group; }
     void setGroup(const QString& group);            // 首尾空白会被去掉
 

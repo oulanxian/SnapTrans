@@ -25,6 +25,8 @@
 #include <QListWidget>
 #include <QLineEdit>
 #include <QMargins>
+#include <QPrintDialog>
+#include <QPrinter>
 #include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
@@ -45,6 +47,7 @@
 #endif
 #include <windows.h>
 #include <dwmapi.h>
+#include <uiautomation.h>
 #endif
 
 #include <cmath>
@@ -87,6 +90,10 @@ qreal distToSegment(const QPointF& p, const QPointF& a, const QPointF& b)
     const qreal t = qBound(0.0, QPointF::dotProduct(p - a, ab) / len2, 1.0);
     return QLineF(p, a + ab * t).length();
 }
+
+// 上次截图选区记忆（全局逻辑坐标）：Tab 恢复。跨会话保留于进程内。
+QRect g_lastSelGlobal;
+bool g_hasLastSel = false;
 
 #ifdef Q_OS_WIN
 struct EnumWindowCtx {
@@ -151,7 +158,7 @@ void paintArrowHead(QPainter& p, const QPointF& tip, const QPointF& dir, qreal s
 enum IconId {
     IcSelect, IcRect, IcEllipse, IcLine, IcArrow, IcArrowBoth, IcPen, IcHighlight,
     IcMosaic, IcText, IcCopy, IcSave, IcPin, IcOcr, IcTranslate, IcClose, IcUndo, IcRedo,
-    IcLongCapture, IcQr, IcDropper,
+    IcLongCapture, IcQr, IcDropper, IcNumber, IcEraser, IcRatio, IcPrint, IcRecord,
 };
 
 const QColor kIconInk(233, 236, 245);
@@ -299,6 +306,72 @@ void paintToolIcon(QPainter& p, IconId id, const QColor& ink)
         p.drawLine(QPointF(5.0, 5.6), QPointF(19.0, 5.6));
         p.drawLine(QPointF(12.0, 5.6), QPointF(12.0, 17.2));
         accentLine(QPointF(8.2, 20.2), QPointF(15.8, 20.2), 2.4);
+        break;
+    }
+    case IcNumber: {
+        // 步骤编号：实心圆底 + 白色数字 + 递增小标
+        p.setPen(Qt::NoPen);
+        p.setBrush(accent);
+        p.drawEllipse(QPointF(10.4, 11.6), 7.0, 7.0);
+        p.setBrush(Qt::NoBrush);
+        QPen np(ink, 1.9);
+        np.setCapStyle(Qt::RoundCap);
+        p.setPen(np);
+        p.drawLine(QPointF(7.6, 9.2), QPointF(13.2, 9.2));
+        p.drawLine(QPointF(10.4, 9.2), QPointF(10.4, 14.6));
+        p.setPen(QPen(ink, 1.6));
+        p.drawLine(QPointF(15.8, 12.6), QPointF(20.2, 12.6));
+        p.drawLine(QPointF(18.0, 12.6), QPointF(18.0, 18.6));
+        p.drawLine(QPointF(15.9, 18.6), QPointF(16.8, 17.4));
+        p.drawLine(QPointF(16.8, 17.4), QPointF(18.0, 18.6));
+        break;
+    }
+    case IcEraser: {
+        // 橡皮擦：斜置方块橡皮 + 底部碎屑
+        QPainterPath body;
+        body.moveTo(9.2, 4.2);
+        body.lineTo(19.4, 10.6);
+        body.lineTo(14.2, 18.6);
+        body.lineTo(4.2, 12.4);
+        body.closeSubpath();
+        p.drawPath(body);
+        p.drawLine(QPointF(9.8, 13.6), QPointF(16.4, 8.6));
+        dot(QPointF(5.2, 19.4), 1.0, accent);
+        dot(QPointF(8.4, 20.6), 0.8, ink);
+        dot(QPointF(3.4, 16.4), 0.8, ink);
+        break;
+    }
+    case IcRatio: {
+        // 比例锁定：矩形 + 对角斜线 + 锁角
+        p.drawRoundedRect(QRectF(4.0, 6.2, 16.0, 12.0), 2.0, 2.0);
+        p.drawLine(QPointF(4.0, 18.2), QPointF(20.0, 6.2));
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(32, 36, 46));
+        p.drawEllipse(QPointF(20.0, 6.2), 2.2, 2.2);
+        p.setBrush(accent);
+        p.drawEllipse(QPointF(20.0, 6.2), 1.4, 1.4);
+        break;
+    }
+    case IcPrint: {
+        // 打印机：纸 + 机身 + 出纸
+        p.drawRect(QRectF(6.6, 3.4, 10.8, 5.2));
+        QPainterPath body;
+        body.moveTo(4.0, 8.6);
+        body.lineTo(20.0, 8.6);
+        body.lineTo(20.0, 15.8);
+        body.lineTo(4.0, 15.8);
+        body.closeSubpath();
+        p.drawPath(body);
+        p.drawLine(QPointF(7.0, 18.8), QPointF(17.0, 18.8));
+        accentLine(QPointF(6.0, 12.2), QPointF(10.4, 12.2), 2.0);
+        break;
+    }
+    case IcRecord: {
+        // 录制：圆角框 + 居中实心圆（REC）
+        p.drawRoundedRect(QRectF(3.4, 5.2, 17.2, 13.6), 2.4, 2.4);
+        p.setPen(Qt::NoPen);
+        p.setBrush(accent);
+        p.drawEllipse(QPointF(12.0, 12.0), 3.6, 3.6);
         break;
     }
     case IcCopy: {
@@ -555,6 +628,8 @@ QIcon iconForTool(CaptureOverlay::Tool t)
     case CaptureOverlay::Tool::Highlight: return makeIcon(IcHighlight);
     case CaptureOverlay::Tool::Mosaic:    return makeIcon(IcMosaic);
     case CaptureOverlay::Tool::Text:      return makeIcon(IcText);
+    case CaptureOverlay::Tool::Number:    return makeIcon(IcNumber);
+    case CaptureOverlay::Tool::Eraser:    return makeIcon(IcEraser);
     }
     return QIcon();
 }
@@ -750,6 +825,39 @@ QImage CaptureOverlay::finalImage() const
 }
 
 // ---------------------------------------------------------------- Win32 窗口检测
+#ifdef Q_OS_WIN
+// UI Automation：光标下最深可达元素的矩形（控件级检测，如按钮/输入框）。
+// 静态懒初始化；COM 由 Qt GUI 线程先行初始化（STA），失败也不影响回退路径。
+static bool uiaRectAt(POINT pt, RECT* out)
+{
+    static IUIAutomation* s_uia = [] {
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        IUIAutomation* uia = nullptr;
+        if (FAILED(CoCreateInstance(__uuidof(CUIAutomation8), nullptr, CLSCTX_INPROC_SERVER,
+                                    __uuidof(IUIAutomation),
+                                    reinterpret_cast<void**>(&uia))))
+            uia = nullptr;
+        return uia;
+    }();
+    if (!s_uia)
+        return false;
+    IUIAutomationElement* el = nullptr;
+    if (FAILED(s_uia->ElementFromPoint(pt, &el)) || !el)
+        return false;
+    bool ok = false;
+    int pid = 0;
+    RECT r{};
+    if (SUCCEEDED(el->get_CurrentProcessId(&pid)) && pid != int(GetCurrentProcessId())
+        && SUCCEEDED(el->get_CurrentBoundingRectangle(&r))
+        && r.right > r.left && r.bottom > r.top) {
+        *out = r;
+        ok = true;
+    }
+    el->Release();
+    return ok;
+}
+#endif // Q_OS_WIN
+
 QRect CaptureOverlay::detectWindowRect() const
 {
 #ifndef Q_OS_WIN
@@ -760,13 +868,52 @@ QRect CaptureOverlay::detectWindowRect() const
     POINT p{};
     if (!GetCursorPos(&p))
         return {};
+
+    // Win32 物理像素 -> 虚拟桌面本地逻辑坐标：屏内物理点 / 该屏 DPR 即得该屏
+    // 相对逻辑偏移，加该屏逻辑原点为全局逻辑，再减去虚拟桌面原点（可能为负）。
+    const auto toLocal = [this](const RECT& r) -> QRect {
+        QScreen* target = nullptr;
+        qreal bestArea = 0.0;
+        const QRectF winPhys(r.left, r.top, r.right - r.left, r.bottom - r.top);
+        for (QScreen* s : QGuiApplication::screens()) {
+            if (!s)
+                continue;
+            const qreal sd = s->devicePixelRatio();
+            const QRectF physRect(QPointF(s->geometry().topLeft()) * sd,
+                                  QSizeF(s->geometry().size()) * sd);
+            const QRectF inter = winPhys.intersected(physRect);
+            const qreal area = inter.width() * inter.height();
+            if (area > bestArea) {
+                bestArea = area;
+                target = s;
+            }
+        }
+        if (!target)
+            return {};
+        const qreal d = target->devicePixelRatio();
+        const QPointF tl(r.left / d + target->geometry().left() - m_virtOrigin.x(),
+                         r.top / d + target->geometry().top() - m_virtOrigin.y());
+        const QPointF br(r.right / d + target->geometry().left() - m_virtOrigin.x(),
+                         r.bottom / d + target->geometry().top() - m_virtOrigin.y());
+        return QRectF(tl, br).toAlignedRect();
+    };
+
+    // 优先 UIA 控件级检测（光标下最深元素，比顶级窗口更贴合控件边界）；
+    // 命中近乎全屏的大容器时视为无效，回退顶级窗口枚举。
+    RECT uia{};
+    if (uiaRectAt(p, &uia)) {
+        const QRect local = toLocal(uia).intersected(rect());
+        if (local.width() >= 8 && local.height() >= 8
+            && local.width() * local.height() < width() * height() * 9 / 10)
+            return local;
+    }
+
     EnumWindowCtx ctx;
     ctx.pt = p;
     ctx.selfPid = GetCurrentProcessId();
     EnumWindows(&enumWindowProc, reinterpret_cast<LPARAM>(&ctx));
     if (!ctx.found)
         return {};
-    const RECT r = ctx.foundRect;
 
     HMONITOR mon = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST);
     MONITORINFO mi{};
@@ -774,35 +921,7 @@ QRect CaptureOverlay::detectWindowRect() const
     if (!GetMonitorInfo(mon, &mi))
         return {};
 
-    // 窗口所在屏（按物理矩形最大交集；跨屏窗口取主要覆盖的那块屏，
-    // 与单屏时代「鼠标所在屏」近似的精度一致）。
-    QScreen* target = nullptr;
-    qreal bestArea = 0.0;
-    const QRectF winPhys(r.left, r.top, r.right - r.left, r.bottom - r.top);
-    for (QScreen* s : QGuiApplication::screens()) {
-        if (!s)
-            continue;
-        const qreal sd = s->devicePixelRatio();
-        const QRectF physRect(QPointF(s->geometry().topLeft()) * sd,
-                              QSizeF(s->geometry().size()) * sd);
-        const QRectF inter = winPhys.intersected(physRect);
-        const qreal area = inter.width() * inter.height();
-        if (area > bestArea) {
-            bestArea = area;
-            target = s;
-        }
-    }
-    if (!target)
-        return {};
-
-    // Win32 物理像素 -> 虚拟桌面本地逻辑坐标：屏内物理点 / 该屏 DPR 即得该屏
-    // 相对逻辑偏移，加该屏逻辑原点为全局逻辑，再减去虚拟桌面原点（可能为负）。
-    const qreal d = target->devicePixelRatio();
-    const QPointF tl(r.left / d + target->geometry().left() - m_virtOrigin.x(),
-                     r.top / d + target->geometry().top() - m_virtOrigin.y());
-    const QPointF br(r.right / d + target->geometry().left() - m_virtOrigin.x(),
-                     r.bottom / d + target->geometry().top() - m_virtOrigin.y());
-    const QRect out = QRectF(tl, br).toAlignedRect().intersected(rect());
+    const QRect out = toLocal(ctx.foundRect).intersected(rect());
     if (out.width() < 8 || out.height() < 8)
         return {};
     return out;
@@ -841,10 +960,10 @@ void CaptureOverlay::buildToolbar()
     shadow->setColor(QColor(0, 0, 0, 140));
     bar->setGraphicsEffect(shadow);
     auto* row = new QHBoxLayout(bar);
-    row->setContentsMargins(8, 6, 8, 6);
-    row->setSpacing(3);
-    const QSize kBtnSize(40, 40);
-    const QSize kIconSize(22, 22);
+    row->setContentsMargins(7, 5, 7, 5);
+    row->setSpacing(2);
+    const QSize kBtnSize(34, 32);
+    const QSize kIconSize(18, 18);
 
     // 通用按钮工厂（纯图标）
     auto mk = [this, bar, &row, kBtnSize, kIconSize](const QIcon& icon, const QString& tip, bool checkable) {
@@ -860,12 +979,12 @@ void CaptureOverlay::buildToolbar()
         return b;
     };
     auto divider = [bar, &row]() {
-        row->addSpacing(4);
+        row->addSpacing(3);
         auto* d = new QFrame(bar);
         d->setProperty("divider", true);
-        d->setFixedSize(1, 26);
+        d->setFixedSize(1, 22);
         row->addWidget(d);
-        row->addSpacing(4);
+        row->addSpacing(3);
     };
     // 分组按钮（主键=上次子工具，右侧小箭头展开二级菜单）
     auto mkGroup = [this, bar, &row, kBtnSize, kIconSize](QToolButton** btn, const QString& tip) {
@@ -935,6 +1054,62 @@ void CaptureOverlay::buildToolbar()
 
     m_textBtn = mk(iconForTool(Tool::Text), QStringLiteral("文字：点击位置输入"), true);
     connect(m_textBtn, &QToolButton::clicked, this, [this] { setTool(Tool::Text); });
+
+    m_numberBtn = mk(iconForTool(Tool::Number),
+                     QStringLiteral("步骤编号：点击放置 ①②③…（连续点击自动递增）"), true);
+    connect(m_numberBtn, &QToolButton::clicked, this, [this] { setTool(Tool::Number); });
+
+    m_eraserBtn = mk(iconForTool(Tool::Eraser),
+                     QStringLiteral("橡皮擦：点击 / 拖过标注即删除"), true);
+    connect(m_eraserBtn, &QToolButton::clicked, this, [this] { setTool(Tool::Eraser); });
+
+    // 比例 / 尺寸锁定（分组菜单：自由、常用比例、锁定当前尺寸）
+    m_ratioBtn = new QToolButton(bar);
+    m_ratioBtn->setIcon(makeIcon(IcRatio));
+    m_ratioBtn->setIconSize(kIconSize);
+    m_ratioBtn->setFixedSize(kBtnSize.width() + 8, kBtnSize.height());
+    m_ratioBtn->setToolTip(QStringLiteral("选区比例：锁定宽高比 / 固定尺寸"));
+    m_ratioBtn->setCursor(Qt::PointingHandCursor);
+    m_ratioBtn->setFocusPolicy(Qt::NoFocus);
+    m_ratioBtn->setPopupMode(QToolButton::InstantPopup);
+    m_ratioBtn->setProperty("groupBtn", true);
+    {
+        auto* menu = new QMenu(m_ratioBtn);
+        styleDarkMenu(menu);
+        const std::pair<qreal, const char*> ratios[] = {
+            {0.0, "自由"}, {1.0, "1:1 正方形"}, {4.0 / 3.0, "4:3"}, {16.0 / 9.0, "16:9"},
+            {9.0 / 16.0, "9:16 竖屏"},
+        };
+        for (const auto& [r, name] : ratios) {
+            auto* act = menu->addAction(QString::fromUtf8(name));
+            act->setCheckable(true);
+            act->setChecked(m_aspect == r && !m_lockSize.isValid());
+            connect(act, &QAction::triggered, this, [this, act, r] {
+                m_aspect = r;
+                m_lockSize = QSize();
+                if (QMenu* m = m_ratioBtn->menu())
+                    for (QAction* a : m->actions())
+                        if (a->isCheckable())
+                            a->setChecked(a == act);
+            });
+        }
+        menu->addSeparator();
+        auto* lockSize = menu->addAction(QStringLiteral("锁定当前尺寸"));
+        lockSize->setCheckable(true);
+        connect(lockSize, &QAction::triggered, this, [this, lockSize] {
+            const QRect sel = normalizedSel();
+            m_lockSize = (sel.width() > 8 && sel.height() > 8)
+                             ? QSize(sel.width(), sel.height()) : QSize();
+            m_aspect = 0.0;
+            if (QMenu* m = m_ratioBtn->menu())
+                for (QAction* a : m->actions())
+                    if (a->isCheckable())
+                        a->setChecked(a == lockSize);
+        });
+        m_ratioBtn->setMenu(menu);
+        connect(menu, &QMenu::aboutToHide, this, [this] { setFocus(); });
+    }
+    row->addWidget(m_ratioBtn);
 
     divider();
 
@@ -1033,7 +1208,7 @@ void CaptureOverlay::buildToolbar()
 
     divider();
 
-    // ---- 动作：复制 / 保存 / 贴图 | 长截图 / 二维码 / 取色 | OCR / 翻译 | 取消 ----
+    // ---- 动作：复制 / 保存 / 打印 / 贴图 | 长截图 / 录制 / 二维码 / 取色 | OCR / 翻译 | 取消 ----
     struct Item {
         IconId ic; const char* tip; void (CaptureOverlay::*slot)();
         bool feature = false; bool close = false; const char* label = nullptr;
@@ -1041,8 +1216,10 @@ void CaptureOverlay::buildToolbar()
     const Item items[] = {
         {IcCopy,      "复制到剪贴板（Enter / 双击）", &CaptureOverlay::onCopy },
         {IcSave,      "保存为文件（Ctrl+S）",         &CaptureOverlay::onSave },
+        {IcPrint,     "打印选区",                     &CaptureOverlay::onPrint },
         {IcPin,       "贴图到屏幕（Pin）",            &CaptureOverlay::onPin },
         {IcLongCapture, "长截图（滚动拼接选区内容）",  &CaptureOverlay::onLongCapture },
+        {IcRecord,    "录制 GIF（选区屏幕录像）",     &CaptureOverlay::onRecord },
         {IcQr,        "识别选区中的二维码",            &CaptureOverlay::onQrDecode },
         {IcDropper,   "取色（放大镜选像素，复制 HEX）", &CaptureOverlay::onColorPick },
         {IcOcr,       "OCR 文字提取（识别选区文字）",  &CaptureOverlay::onOcr,       true, false, "OCR" },
@@ -1051,14 +1228,14 @@ void CaptureOverlay::buildToolbar()
     };
     int itemIdx = 0;
     for (const auto& it : items) {
-        if (itemIdx == 3 || itemIdx == 6 || itemIdx == 8)
-            divider();   // 长截图组、OCR/翻译主操作组、关闭各自独立成组
+        if (itemIdx == 3 || itemIdx == 7 || itemIdx == 9)
+            divider();   // 基础动作、选区增强、OCR/翻译主操作、关闭各自独立成组
         auto* b = mk(makeIcon(it.ic, it.feature ? kIconFeature : kIconInk),
                      QString::fromUtf8(it.tip), false);
         if (it.label) {
             b->setText(QString::fromUtf8(it.label));
             b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-            b->setFixedSize(it.feature && itemIdx == 6 ? 84 : 78, kBtnSize.height());
+            b->setFixedSize(it.feature && itemIdx == 9 ? 78 : 72, kBtnSize.height());
         }
         if (it.feature)
             b->setProperty("feature", true);
@@ -1104,6 +1281,10 @@ void CaptureOverlay::syncToolButtons()
     m_penBtn->setChecked(m_tool == Tool::Pen || m_tool == Tool::Highlight);
     m_mosaicBtn->setChecked(m_tool == Tool::Mosaic);
     m_textBtn->setChecked(m_tool == Tool::Text);
+    if (m_numberBtn)
+        m_numberBtn->setChecked(m_tool == Tool::Number);
+    if (m_eraserBtn)
+        m_eraserBtn->setChecked(m_tool == Tool::Eraser);
 }
 
 void CaptureOverlay::setGroupTool(Tool t)
@@ -1263,7 +1444,7 @@ void CaptureOverlay::drawMagnifier(QPainter& p) const
 void CaptureOverlay::drawHint(QPainter& p) const
 {
     const QString hint = QStringLiteral(
-        "拖拽选择区域 · 单击选中窗口 · Enter/双击 复制 · Esc 取消");
+        "拖拽选区 · 单击选窗口 · Enter/双击复制 · Esc 取消 · Tab 上次选区 · 方向键微调（Shift 加速 · Ctrl 缩放）");
     QFont f = font();
     f.setPointSizeF(10);
     const QFontMetrics fm(f);
@@ -1293,6 +1474,21 @@ void CaptureOverlay::drawAnno(QPainter& p, const AnnoItem& a) const
 {
     QPen pen(a.color, a.width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
     switch (a.kind) {
+    case AnnoItem::Number: {
+        // 步骤编号：实心圆底 + 白色数字（textPos 为圆心）
+        const int d = qMax(22, a.width * 6);
+        const QRectF circle(a.textPos.x() - d / 2.0, a.textPos.y() - d / 2.0, d, d);
+        p.setPen(QPen(QColor(255, 255, 255, 190), 1.4));
+        p.setBrush(a.color);
+        p.drawEllipse(circle);
+        QFont f = font();
+        f.setPixelSize(qMax(11, qRound(d * 0.5)));
+        f.setBold(true);
+        p.setFont(f);
+        p.setPen(Qt::white);
+        p.drawText(circle.toRect(), Qt::AlignCenter, a.text);
+        break;
+    }
     case AnnoItem::Rect:
         p.setPen(pen);
         p.setBrush(Qt::NoBrush);
@@ -1402,6 +1598,10 @@ QRect CaptureOverlay::annoBounding(const AnnoItem& a) const
         QRect r(a.textPos, fm.boundingRect(a.text).size());
         return r.adjusted(-3, -3, 3, 3);
     }
+    case AnnoItem::Number: {
+        const int d = qMax(22, a.width * 6);
+        return QRect(a.textPos.x() - d / 2, a.textPos.y() - d / 2, d, d).adjusted(-3, -3, 3, 3);
+    }
     }
     return {};
 }
@@ -1455,6 +1655,7 @@ bool CaptureOverlay::annoHit(const AnnoItem& a, const QPoint& p) const
     }
     case AnnoItem::Mosaic:
     case AnnoItem::Text:
+    case AnnoItem::Number:
         return annoBounding(a).contains(p);
     }
     return false;
@@ -1466,6 +1667,16 @@ int CaptureOverlay::hitAnno(const QPoint& p) const
         if (annoHit(m_annos[i], p))
             return i;
     return -1;
+}
+
+void CaptureOverlay::keyReleaseEvent(QKeyEvent* e)
+{
+    if (e->key() == Qt::Key_Space && m_spaceHeld) {
+        m_spaceHeld = false;
+        update();
+        return;
+    }
+    QWidget::keyReleaseEvent(e);
 }
 
 void CaptureOverlay::paintEvent(QPaintEvent*)
@@ -1497,13 +1708,15 @@ void CaptureOverlay::paintEvent(QPaintEvent*)
     case State::Resizing: {
         const QRect sel = normalizedSel();
         drawRegion(p, sel);
-        // 标注内容（限制在选区内）
+        // 标注内容（限制在选区内；按住空格临时隐藏预览原图）
         p.save();
         p.setClipRect(sel);
-        for (const AnnoItem& a : m_annos)
-            drawAnno(p, a);
-        if (m_drawingAnno)
-            drawAnno(p, m_activeItem);
+        if (!m_spaceHeld) {
+            for (const AnnoItem& a : m_annos)
+                drawAnno(p, a);
+            if (m_drawingAnno)
+                drawAnno(p, m_activeItem);
+        }
         p.restore();
         // 边框与手柄（非选择工具/绘制中不显示手柄）
         const bool handles = (m_tool == Tool::Select) && !m_drawingAnno && !m_movingAnno;
@@ -1616,6 +1829,88 @@ void CaptureOverlay::moveSelectionTo(const QPoint& pos)
     placeToolbar();
 }
 
+void CaptureOverlay::nudgeSelection(int dx, int dy)
+{
+    if (m_state != State::Selected)
+        return;
+    const QRect cur = normalizedSel();
+    QRect r = cur.translated(dx, dy);
+    // 越界时贴边（保持尺寸，与鼠标移动语义一致）
+    r.moveLeft(qBound(0, r.left(), qMax(0, width() - r.width())));
+    r.moveTop(qBound(0, r.top(), qMax(0, height() - r.height())));
+    if (r == cur)
+        return;
+    const QPoint d = r.topLeft() - cur.topLeft();
+    m_sel = r;
+    QList<AnnoItem> moved;
+    for (const AnnoItem& a : m_annos)
+        moved.append(translatedItem(a, d));
+    m_annos = moved;
+    translateUndoStacks(d);
+    placeToolbar();
+}
+
+void CaptureOverlay::growSelection(int dx, int dy)
+{
+    if (m_state != State::Selected)
+        return;
+    const QRect cur = normalizedSel();
+    QRect r = cur;
+    r.setWidth(qMax(1, qMin(cur.width() + dx, width() - cur.x())));
+    r.setHeight(qMax(1, qMin(cur.height() + dy, height() - cur.y())));
+    if (r == cur)
+        return;
+    m_sel = r;
+    placeToolbar();
+}
+
+void CaptureOverlay::applyAspectConstraint()
+{
+    if (m_lockSize.isValid()) {
+        // 固定尺寸：选区随鼠标平移，大小不变
+        QRect r(QPoint(0, 0), m_lockSize);
+        r.moveCenter(clampToScreen(m_sel.center()));
+        m_sel = clampMoveToScreen(r);
+        return;
+    }
+    if (m_aspect <= 0.0)
+        return;
+    // 宽高比锁定：以按下点为锚，按当前高度推宽度（拖拽主导方向）
+    const QRect raw = m_sel.normalized();
+    if (raw.height() < 1)
+        return;
+    int w = qRound(raw.height() * m_aspect);
+    const int maxW = raw.x() >= m_pressPt.x() ? width() - raw.x() : raw.right() + 1;
+    w = qBound(1, w, maxW);
+    QRect r = raw;
+    if (raw.x() >= m_pressPt.x())
+        r.setWidth(w);
+    else
+        r.setLeft(r.right() - w + 1);
+    m_sel = r;
+}
+
+void CaptureOverlay::rememberLastSelection()
+{
+    const QRect sel = normalizedSel();
+    if (sel.width() < 4 || sel.height() < 4)
+        return;
+    g_lastSelGlobal = QRect(mapToGlobal(sel.topLeft()), sel.size());
+    g_hasLastSel = true;
+}
+
+void CaptureOverlay::eraseAnnoAt(const QPoint& p)
+{
+    const int i = hitAnno(p);
+    if (i < 0)
+        return;
+    pushUndo();
+    m_annos.removeAt(i);
+    m_hitAnnoIndex = -1;
+    updateUndoButtons();
+    update();
+}
+
 void CaptureOverlay::resizeSelectionTo(const QPoint& pos)
 {
     const QPoint e2 = clampToScreen(pos);
@@ -1702,9 +1997,29 @@ void CaptureOverlay::mousePressEvent(QMouseEvent* e)
             case Tool::Pen:       m_activeItem.kind = AnnoItem::Pen;       m_activeItem.points << pos; break;
             case Tool::Highlight: m_activeItem.kind = AnnoItem::Highlight; m_activeItem.points << pos; break;
             case Tool::Text:      startTextEdit(pos); break;
+            case Tool::Number: {
+                // 步骤编号：点击即放置（无拖拽），序号自动递增
+                AnnoItem it;
+                it.kind = AnnoItem::Number;
+                it.color = m_annoColor;
+                it.width = qMax(3, m_annoWidth);
+                it.text = QString::number(m_nextNumber++);
+                it.textPos = pos;
+                pushUndo();
+                m_annos.append(it);
+                updateUndoButtons();
+                update();
+                break;
+            }
+            case Tool::Eraser:
+                // 橡皮擦：按下即删除命中标注，拖动持续擦除
+                eraseAnnoAt(pos);
+                m_erasing = true;
+                break;
             default: break;
             }
-            m_drawingAnno = (m_tool != Tool::Text);
+            m_drawingAnno = (m_tool != Tool::Text && m_tool != Tool::Number
+                             && m_tool != Tool::Eraser);
             update();
             e->accept();
             return;
@@ -1761,6 +2076,14 @@ void CaptureOverlay::mouseMoveEvent(QMouseEvent* e)
 {
     m_cursorLocal = e->position();
 
+    if (m_erasing) {
+        eraseAnnoAt(clampToScreen(e->pos()));
+        updateHoverCursor(e->pos());
+        update();
+        e->accept();
+        return;
+    }
+
     if (m_drawingAnno) {
         updateActiveAnno(e->pos());
         updateHoverCursor(e->pos());
@@ -1783,6 +2106,7 @@ void CaptureOverlay::mouseMoveEvent(QMouseEvent* e)
         break;
     case State::Dragging:
         m_sel = QRect(m_pressPt, clampToScreen(e->pos()));
+        applyAspectConstraint();
         break;
     case State::Moving:
         moveSelectionTo(e->pos());
@@ -1802,6 +2126,12 @@ void CaptureOverlay::mouseReleaseEvent(QMouseEvent* e)
 {
     if (e->button() != Qt::LeftButton || m_finished)
         return;
+
+    if (m_erasing) {
+        m_erasing = false;
+        e->accept();
+        return;
+    }
 
     if (m_drawingAnno) {
         updateActiveAnno(e->pos()); // 松手终点以释放点为准，不用最后一次 Move
@@ -2116,6 +2446,39 @@ void CaptureOverlay::keyPressEvent(QKeyEvent* e)
             return;
         }
         break;
+    case Qt::Key_Tab:
+        // Tab：恢复上一次截图的选区（全局坐标记忆，跨屏 clamp）
+        if (g_hasLastSel && m_state != State::Dragging) {
+            QRect r = g_lastSelGlobal.translated(m_virtOrigin);
+            r = r.intersected(rect());
+            if (r.width() > 4 && r.height() > 4) {
+                setSelected(r);
+                update();
+            }
+        }
+        return;
+    case Qt::Key_Space:
+        if (e->isAutoRepeat())
+            return;
+        m_spaceHeld = true; // 按住空格：临时隐藏全部标注，预览原图
+        update();
+        return;
+    case Qt::Key_Left:
+    case Qt::Key_Right:
+    case Qt::Key_Up:
+    case Qt::Key_Down:
+        if (m_state == State::Selected) {
+            const int step = (e->modifiers() & Qt::ShiftModifier) ? 10 : 1;
+            int dx = (e->key() == Qt::Key_Left ? -step : e->key() == Qt::Key_Right ? step : 0);
+            int dy = (e->key() == Qt::Key_Up ? -step : e->key() == Qt::Key_Down ? step : 0);
+            if (ctrl)
+                growSelection(dx, dy); // Ctrl+方向：调整选区大小
+            else
+                nudgeSelection(dx, dy); // 方向键：1px 移动（Shift 加速）
+            update();
+            return;
+        }
+        break;
     case Qt::Key_S:
         if (ctrl && m_state == State::Selected) {
             onSave();
@@ -2201,8 +2564,57 @@ void CaptureOverlay::onCopy()
     img.save(&buf, "PNG");
     mime->setData(QStringLiteral("image/png"), buf.data());
     QGuiApplication::clipboard()->setMimeData(mime);
+    rememberLastSelection();
     emit captureCompleted(img, cropSelection(), QStringLiteral("copy"),
                           mapToGlobal(normalizedSel().topLeft()));
+    finish();
+}
+
+void CaptureOverlay::onPrint()
+{
+    if (m_finished || m_state != State::Selected)
+        return;
+    commitTextEdit();
+    const QImage img = finalImage();
+    if (img.isNull())
+        return;
+    QPrinter printer(QPrinter::HighResolution);
+    QPrintDialog dlg(&printer, this);
+    dlg.setWindowTitle(QStringLiteral("打印截图"));
+    if (dlg.exec() != QDialog::Accepted) {
+        setFocus();
+        return;
+    }
+    QPainter painter;
+    if (!painter.begin(&printer)) // 打印机不可用 / 取消
+        return;
+    // 等比缩放居中铺满可打印区域
+    const QRectF page = painter.viewport();
+    QSizeF scaled = QSizeF(img.size());
+    scaled.scale(page.size(), Qt::KeepAspectRatio);
+    const QPointF offset((page.width() - scaled.width()) / 2.0,
+                         (page.height() - scaled.height()) / 2.0);
+    painter.setViewport(QRect(offset.toPoint(), scaled.toSize()));
+    painter.setWindow(img.rect());
+    painter.drawImage(QPoint(0, 0), img);
+    painter.end();
+    rememberLastSelection();
+    emit captureCompleted(img, cropSelection(), QStringLiteral("print"),
+                          mapToGlobal(normalizedSel().topLeft()));
+    finish();
+}
+
+void CaptureOverlay::onRecord()
+{
+    if (m_finished || m_state != State::Selected)
+        return;
+    commitTextEdit();
+    const QRect sel = normalizedSel();
+    if (sel.width() < 16 || sel.height() < 16)
+        return;
+    rememberLastSelection();
+    const QRect global(mapToGlobal(sel.topLeft()), sel.size());
+    emit recordRequested(global, m_screen);
     finish();
 }
 
@@ -2248,6 +2660,7 @@ void CaptureOverlay::onSave()
             st->saveDir = QFileInfo(sel).absolutePath();
             st->sync();
         }
+        rememberLastSelection();
         emit captureCompleted(img, cropSelection(), QStringLiteral("save"),
                               mapToGlobal(normalizedSel().topLeft()));
         finish();
@@ -2270,6 +2683,7 @@ void CaptureOverlay::onPin()
         return;
     // 原位贴图：贴在选区所在的位置（Snipaste 习惯）；创建交给主控接信号
     const QPoint at = mapToGlobal(normalizedSel().topLeft());
+    rememberLastSelection();
     emit captureCompleted(img, cropSelection(), QStringLiteral("pin"), at);
     emit pinRequested(img, at);
     finish();
@@ -2285,6 +2699,7 @@ void CaptureOverlay::onOcr()
     if (img.isNull())
         return;
     const QPoint at = mapToGlobal(normalizedSel().topRight()) + QPoint(16, 0);
+    rememberLastSelection();
     emit captureCompleted(finalImage(), img, QStringLiteral("ocr"), at);
     emit ocrRequested(img, at);
     finish();
@@ -2300,6 +2715,7 @@ void CaptureOverlay::onTranslate()
     if (img.isNull())
         return;
     const QPoint at = mapToGlobal(normalizedSel().topRight()) + QPoint(16, 0);
+    rememberLastSelection();
     emit captureCompleted(finalImage(), img, QStringLiteral("translate"), at);
     emit translateRequested(img, at);
     finish();
@@ -2314,6 +2730,7 @@ void CaptureOverlay::onLongCapture()
     if (sel.width() < 8 || sel.height() < 8)
         return;
     const QRect global(mapToGlobal(sel.topLeft()), sel.size());
+    rememberLastSelection();
     // 先隐藏自身再交主控启动会话：会话首帧抓的是真实画面，不能带 overlay
     hide();
     emit longCaptureRequested(global, m_screen);

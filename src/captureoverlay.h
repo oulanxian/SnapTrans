@@ -20,7 +20,7 @@ class CaptureOverlay : public QWidget
     Q_OBJECT
 public:
     struct AnnoItem {
-        enum Kind { Rect, Ellipse, Line, Arrow, ArrowBoth, Pen, Highlight, Mosaic, Text };
+        enum Kind { Rect, Ellipse, Line, Arrow, ArrowBoth, Pen, Highlight, Mosaic, Text, Number };
         Kind kind = Rect;
         QColor color;
         int width = 4;          // 笔宽；文字工具同时决定字号
@@ -34,7 +34,8 @@ public:
         mutable QRect mosaicCacheRect; // 缓存对应的物理矩形
     };
 
-    enum class Tool { Select, Rect, Ellipse, Line, Arrow, ArrowBoth, Pen, Highlight, Mosaic, Text };
+    enum class Tool { Select, Rect, Ellipse, Line, Arrow, ArrowBoth, Pen, Highlight,
+                      Mosaic, Text, Number, Eraser };
 
     // OCR 识别与截图翻译各自打开独立的结果面板
     CaptureOverlay(QScreen* screen, const AppSettings* settings,
@@ -52,6 +53,8 @@ signals:
     void pinRequested(const QImage& image, const QPoint& atGlobal);
     // 长截图：选区（全局逻辑坐标）+ 所属屏幕，交给主控启动 LongCaptureSession
     void longCaptureRequested(const QRect& selectionGlobal, QScreen* screen);
+    // GIF 录制：选区（全局逻辑坐标）+ 所属屏幕，交给主控启动 GifRecorderUi
+    void recordRequested(const QRect& selectionGlobal, QScreen* screen);
     // 截图完成点（复制/保存/贴图/OCR/翻译任一动作成功后、finished 前发出）：
     // image=含标注成品图（入历史/动作链），ocrImage=未标注选区图（动作链 OCR 用），
     // source=copy/save/pin/ocr/translate，主控据此跳过动作链中已手动执行的同项。
@@ -65,6 +68,7 @@ protected:
     void mouseReleaseEvent(QMouseEvent*) override;
     void mouseDoubleClickEvent(QMouseEvent*) override;
     void keyPressEvent(QKeyEvent*) override;
+    void keyReleaseEvent(QKeyEvent*) override;
     bool eventFilter(QObject* obj, QEvent* ev) override;
 
 private slots:
@@ -76,6 +80,8 @@ private slots:
     void onLongCapture();
     void onQrDecode();
     void onColorPick();
+    void onPrint();
+    void onRecord();
     void onCancel();
 
 private:
@@ -123,6 +129,11 @@ private:
     void undoAnno();
     void redoAnno();
     static int fontPxFor(int w);
+    void nudgeSelection(int dx, int dy);   // 方向键 1px 移动（Shift 加速）
+    void growSelection(int dx, int dy);    // Ctrl+方向键调整选区大小
+    void applyAspectConstraint();          // 拖拽时按锁定比例/尺寸修正选区
+    void rememberLastSelection();          // 动作完成后记忆选区（全局坐标）
+    void eraseAnnoAt(const QPoint& p);     // 橡皮擦：删除命中处的标注
 
     QScreen* m_screen = nullptr;
     const AppSettings* m_settings = nullptr;
@@ -152,6 +163,7 @@ private:
     QList<QList<AnnoItem>> m_redoStack;
     bool m_drawingAnno = false;
     bool m_movingAnno = false;
+    bool m_erasing = false;        // 橡皮擦拖动中
     AnnoItem m_activeItem;
     QPoint m_annoStart;
     int m_hitAnnoIndex = -1;      // 选中的标注（可拖动/Del 删除）
@@ -176,6 +188,15 @@ private:
     Tool m_groupLine = Tool::Arrow;
     Tool m_groupPen = Tool::Pen;
     QLabel* m_sizeLabel = nullptr;
+
+    // 选区约束与状态
+    qreal m_aspect = 0.0;        // 宽高比锁定（0=自由）
+    QSize m_lockSize;            // 固定尺寸锁定（空=无）
+    int m_nextNumber = 1;        // 步骤编号标注的下一个序号
+    bool m_spaceHeld = false;    // 按住空格临时隐藏全部标注预览原图
+    QToolButton* m_ratioBtn = nullptr;
+    QToolButton* m_numberBtn = nullptr;
+    QToolButton* m_eraserBtn = nullptr;
 
     static constexpr int kHandleSize = 8;
 };

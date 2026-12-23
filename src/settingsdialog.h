@@ -85,6 +85,8 @@ private:
     // 常规
     QComboBox* m_language = nullptr;
     QCheckBox* m_desktopSprite = nullptr;
+    QComboBox* m_accentCombo = nullptr;
+    QCheckBox* m_hideOnCapture = nullptr;
     QComboBox* m_autoStart = nullptr;
     QCheckBox* m_autoBackup = nullptr;
     QPushButton* m_backupNow = nullptr;

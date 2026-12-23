@@ -8,6 +8,7 @@
 #include <QCursor>
 #include <QDateTime>
 #include <QDir>
+#include <QDrag>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QGuiApplication>
@@ -206,6 +207,51 @@ void PinWindow::closeAll()
 {
     for (PinWindow* w : allPins())
         w->close();
+}
+
+void PinWindow::setAllVisible(bool visible)
+{
+    for (PinWindow* w : allPins()) {
+        if (visible)
+            w->show();
+        else
+            w->hide();
+    }
+}
+
+bool PinWindow::textImage(const QString& text, QImage* out)
+{
+    const QString body = text.trimmed().left(4000);
+    if (body.isEmpty())
+        return false;
+    // 白底黑字卡片：宽 640（长行自动换行），高按行数自适应
+    QImage probe(640, 64, QImage::Format_ARGB32);
+    {
+        QPainter p(&probe);
+        QFont f = p.font();
+        f.setPointSizeF(10.5);
+        f.setFamilies({QStringLiteral("Microsoft YaHei UI"),
+                       QStringLiteral("Noto Sans CJK SC"), QStringLiteral("sans-serif")});
+        p.setFont(f);
+        const QFontMetrics fm(f);
+        const QRect bounds = fm.boundingRect(QRect(20, 14, probe.width() - 40, 10),
+                                            Qt::TextWordWrap | Qt::TextWrapAnywhere, body);
+        const int lines = qMax(1, bounds.height() / fm.lineSpacing());
+        const int lh = fm.lineSpacing() + 2;
+        const int h = qMin(14 + lines * lh + 14, 4096);
+        QImage img(640, h, QImage::Format_ARGB32);
+        img.fill(QColor(252, 253, 254));
+        QPainter p2(&img);
+        p2.setRenderHint(QPainter::TextAntialiasing);
+        p2.setFont(f);
+        p2.setPen(QColor(28, 38, 46));
+        p2.drawText(QRect(20, 14, img.width() - 40, h - 28),
+                    Qt::TextWordWrap | Qt::TextWrapAnywhere, body);
+        p2.end();
+        if (out)
+            *out = img;
+        return !img.isNull();
+    }
 }
 
 void PinWindow::setAllClickThrough(bool on)
@@ -581,6 +627,30 @@ void PinWindow::mousePressEvent(QMouseEvent* e)
 {
     if (e->button() == Qt::LeftButton) {
         setFocus();
+        // Ctrl+拖动 = 把贴图拖出保存（拖到资源管理器/聊天窗口即存为 PNG 文件）
+        if (e->modifiers() & Qt::ControlModifier) {
+            auto* drag = new QDrag(this);
+            const QImage img = m_src.toImage();
+            const QString tmp = QDir::temp().filePath(
+                QStringLiteral("Pin_%1.png")
+                    .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd_HHmmss"))));
+            if (img.save(tmp, "PNG")) {
+                auto* md = new QMimeData;
+                md->setImageData(img);
+                QList<QUrl> urls;
+                urls.append(QUrl::fromLocalFile(tmp));
+                md->setUrls(urls);
+                drag->setMimeData(md);
+                drag->setPixmap(m_src.scaled(qMin(160, m_src.width()),
+                                             qMin(160, m_src.height()),
+                                             Qt::KeepAspectRatio, Qt::SmoothTransformation));
+                drag->exec(Qt::CopyAction);
+            } else {
+                delete drag;
+            }
+            e->accept();
+            return;
+        }
         m_dragging = true;
         m_dragOffset = e->globalPosition().toPoint() - frameGeometry().topLeft();
         e->accept();

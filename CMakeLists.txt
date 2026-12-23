@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
 # 本地下限 6.4（便于 Linux/macOS 开发验证）；CI 使用 Qt 6.8.3。
-find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets Network Concurrent)
+find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets Network Concurrent PrintSupport)
 
 option(SNAPTRANS_BUILD_SELFTEST "Build console selftest" ON)
 option(SNAPTRANS_BUILD_OCRLAB "Build ocrlab experiment (Windows only)" OFF)
@@ -92,6 +92,7 @@ set(SNAPTRANS_SOURCES
     src/syncmerge.cpp
     src/webdavclient.cpp
     src/cloudsync.cpp
+    src/gifrecorder.cpp
 )
 set(SNAPTRANS_HEADERS
     src/appcontroller.h
@@ -120,6 +121,7 @@ set(SNAPTRANS_HEADERS
     src/syncmerge.h
     src/webdavclient.h
     src/cloudsync.h
+    src/gifrecorder.h
 )
 
 # ---- 精灵与应用图标资源 ----
@@ -240,9 +242,9 @@ if(SNAPTRANS_SPRITE_PNG)
         FILES "${SNAPTRANS_SPRITE_PNG}")
 endif()
 
-target_link_libraries(SnapTrans PRIVATE Qt6::Widgets Qt6::Network Qt6::Concurrent)
+target_link_libraries(SnapTrans PRIVATE Qt6::Widgets Qt6::Network Qt6::Concurrent Qt6::PrintSupport)
 if(WIN32)
-    target_link_libraries(SnapTrans PRIVATE dwmapi)
+    target_link_libraries(SnapTrans PRIVATE dwmapi uiautomationcore)
     # Qt6Core 的 interface 会对 WIN32_EXECUTABLE 自动链接 entrypoint；
     # Qt6::EntryPoint 仅在 EntryPointPrivate 包被加载过的 Qt 布局中存在。
     if(TARGET Qt6::EntryPoint)

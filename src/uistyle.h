@@ -12,7 +12,8 @@ class QPushButton;
 class QWidget;
 
 // 全局界面风格与通用控件工厂：统一所有窗口的配色、圆角、间距与状态提示。
-// 配色：浅蓝青氛围底 + 素净白卡片，强调色蓝青（#1488A6 一系）。
+// 配色：浅蓝青氛围底 + 素净白卡片，强调色可在 teal / indigo / violet / green /
+// graphite 五套预设间切换（setAccent，运行时生效并重建 QSS 与调色板）。
 namespace UiStyle {
 
 // 在 main() 中调用一次：Fusion 风格 + 浅蓝青调色板 + 全局 QSS。
@@ -20,6 +21,12 @@ namespace UiStyle {
 // 自动套用统一的圆角卡片式下拉（行高 36、选中蓝青底+对勾、细滚动条），
 // 各窗口无需逐个调用；深色场景（截图工具栏）用 styleMenu(menu, true) 显式指定。
 void apply(QApplication& app);
+
+// 切换强调色主题（teal | indigo | violet | green | graphite）：
+// 重建全局 QSS 与调色板，全部窗口即时生效；非法名称回退 teal。
+void setAccent(QApplication& app, const QString& name);
+// 当前强调色名称
+QString accentName();
 
 // 给单个下拉框套统一弹出层（自定义 delegate 行渲染）；apply() 已自动覆盖，
 // 仅在需要提前定制（如预览 harness）时显式调用，重复调用无副作用。
