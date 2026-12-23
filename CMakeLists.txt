@@ -214,7 +214,7 @@ endif()
 
 target_link_libraries(SnapTrans PRIVATE Qt6::Widgets Qt6::Network Qt6::Concurrent)
 if(WIN32)
-    target_link_libraries(SnapTrans PRIVATE dwmapi)
+    target_link_libraries(SnapTrans PRIVATE dwmapi Qt6::EntryPoint)
 elseif(APPLE)
     # Carbon：全局热键；ApplicationServices：长截图自动滚动的 CGEvent 注入
     target_link_libraries(SnapTrans PRIVATE "-framework Carbon" "-framework ApplicationServices")

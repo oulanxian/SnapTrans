@@ -146,7 +146,8 @@ if(LW_WASM_COMPILED_REC_ENABLED)
     endif()
 endif()
 if(MSVC AND MSVC_C_ARCHITECTURE_ID MATCHES "^(x64|X86)$")
-    set_property(SOURCE src/simd/avx2_binary.c src/simd/avx2_conv1x1.c
+    set_property(SOURCE src/simd/avx2_binary.c src/simd/avx2_bitmap.c
+        src/simd/avx2_softmax.c src/simd/avx2_conv1x1.c
         src/simd/avx2_conv2x2.c
         src/simd/avx2_conv3x3.c src/simd/avx2_conv3x3_eight.c
         src/simd/avx2_document_conv.c
@@ -340,7 +341,7 @@ if(LW_X64_REC_FAST_ENABLED OR LW_WASM_COMPILED_REC_ENABLED)
         target_compile_definitions(lw_ppocr_c PRIVATE LW_WASM_COMPILED_DET=1)
     endif()
     if(MSVC)
-        set_property(SOURCE src/simd/avx2_nhwc_pointwise.c src/simd/avx2_nhwc_dense.c src/simd/avx2_nhwc_depthwise.c src/simd/avx2_nhwc_support.c src/simd/avx2_nhwc_convtranspose.c APPEND PROPERTY
+        set_property(SOURCE src/runtime/layout_convert_x64.c src/simd/avx2_nhwc_pointwise.c src/simd/avx2_nhwc_dense.c src/simd/avx2_nhwc_depthwise.c src/simd/avx2_nhwc_support.c src/simd/avx2_nhwc_convtranspose.c APPEND PROPERTY
             COMPILE_OPTIONS /arch:AVX2 /fp:strict)
     endif()
 endif()
@@ -364,7 +365,7 @@ lw_configure_runtime_target(lw_ppocr_c_shared)
 if(LW_X64_REC_FAST_ENABLED)
     target_compile_definitions(lw_ppocr_c_shared PRIVATE LW_EXPERIMENTAL_AVX2_FAST_PATH=1)
     if(MSVC)
-        set_property(SOURCE src/simd/avx2_nhwc_pointwise.c src/simd/avx2_nhwc_dense.c src/simd/avx2_nhwc_depthwise.c src/simd/avx2_nhwc_support.c src/simd/avx2_nhwc_convtranspose.c APPEND PROPERTY
+        set_property(SOURCE src/runtime/layout_convert_x64.c src/simd/avx2_nhwc_pointwise.c src/simd/avx2_nhwc_dense.c src/simd/avx2_nhwc_depthwise.c src/simd/avx2_nhwc_support.c src/simd/avx2_nhwc_convtranspose.c APPEND PROPERTY
             COMPILE_OPTIONS /arch:AVX2 /fp:strict)
     endif()
 endif()

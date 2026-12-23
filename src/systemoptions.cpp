@@ -10,7 +10,12 @@
 #include <QStandardPaths>
 #include <QStringList>
 
+#include <string>
+
 #if defined(Q_OS_WIN)
+#  ifndef NOMINMAX
+#    define NOMINMAX
+#  endif
 #  include <windows.h>
 #  include <shellapi.h>
 #endif
