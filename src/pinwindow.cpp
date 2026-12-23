@@ -569,9 +569,12 @@ bool PinWindow::event(QEvent* e)
     if (e->type() == QEvent::WinIdChange) {
         // 原生窗口建好后监听换屏（跨 Qt 版本可用）；连接去重防重复触发
         if (QWindow* wh = windowHandle()) {
-            connect(wh, &QWindow::screenChanged, this,
-                    [this](QScreen*) { applyDprChange(); },
-                    Qt::UniqueConnection);
+            // Qt::UniqueConnection 不支持 lambda（运行期告警且每次重复连接），
+            // 先断开旧的再连，效果等同唯一连接。
+            disconnect(wh, &QWindow::screenChanged, this, nullptr);
+            connect(wh, &QWindow::screenChanged, this, [this](QScreen*) {
+                applyDprChange();
+            });
         }
         applyDprChange();
     }

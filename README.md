@@ -170,7 +170,7 @@
 - **全局热键**：`RegisterHotKey` + 原生事件过滤器；启动时如热键被占用（例如 Snipaste 占用 F1 / F3）会弹托盘消息提示，可在设置中改键。
 - **代理**：`AppController::applyProxy()` 在 `proxyMode=system` 时启用 Qt 全局系统代理配置；在线引擎由 `Translator::setProxy()` 按配置设置 SOCKS5 / HTTP 代理；本地 `llama-server` 的请求使用独立的 `NoProxy` 网络管理器，始终绕过代理。
 - **配置自动备份**：退出时把 `config.ini` 复制到配置目录下 `backups/config_yyyyMMdd_HHmmss.ini`，只保留最近 10 份。
-- **日志**：Qt 消息重定向到配置目录同目录下的 `log.txt`。
+- **日志**：Qt 消息重定向到配置目录同目录下的 `log.txt`；**崩溃捕获**：闪退时自动写入 `[CRASH]` 行（异常码/地址），并在 `crash/` 目录留下 Windows minidump（`SnapTrans_时间.dmp`，WinDbg / Visual Studio 可直接打开定位到崩溃源码行）或 Unix 下的调用栈回溯。
 
 ---
 

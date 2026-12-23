@@ -93,6 +93,7 @@ set(SNAPTRANS_SOURCES
     src/webdavclient.cpp
     src/cloudsync.cpp
     src/gifrecorder.cpp
+    src/crashlog.cpp
 )
 set(SNAPTRANS_HEADERS
     src/appcontroller.h
@@ -122,6 +123,7 @@ set(SNAPTRANS_HEADERS
     src/webdavclient.h
     src/cloudsync.h
     src/gifrecorder.h
+    src/crashlog.h
 )
 
 # ---- 精灵与应用图标资源 ----

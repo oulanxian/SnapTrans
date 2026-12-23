@@ -13,6 +13,7 @@
 
 #include "appcontroller.h"
 #include "appsettings.h"
+#include "crashlog.h"
 #include "uistyle.h"
 
 namespace {
@@ -108,6 +109,9 @@ int main(int argc, char* argv[])
 
     // 启动即锁定配置路径（便携/应用数据二选一，之后不再漂移）
     AppSettings().configPath();
+    // 崩溃捕获最先安装：之后任何未处理异常 / 致命信号都会留下
+    // log.txt 的 [CRASH] 行与 crash/ 下的 minidump（Windows）/调用栈（Unix）
+    CrashLog::install();
     qInstallMessageHandler(logMessageHandler);
 
     const QStringList args = QApplication::arguments();
