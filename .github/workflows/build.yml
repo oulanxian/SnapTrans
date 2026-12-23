@@ -1,0 +1,114 @@
+name: build
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+env:
+  QT_VERSION: '6.8.3'
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            host: windows
+            arch: win64_msvc2022_64
+            artifact: windows-x64
+          - os: macos-latest
+            host: mac
+            arch: clang_64
+            artifact: macos-arm64
+          - os: ubuntu-22.04
+            host: linux
+            arch: linux_gcc_64
+            artifact: linux-x86_64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: ${{ matrix.host }}
+          target: desktop
+          arch: ${{ matrix.arch }}
+          cache: true
+      - name: Install Linux deps
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxtst-dev libgl1-mesa-dev libegl1-mesa-dev libxcb-cursor0 libxkbcommon-x11-0 fonts-noto-cjk
+      - name: Configure
+        shell: bash
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" -DCMAKE_INSTALL_PREFIX="$PWD/dist/install"
+      - name: Build
+        run: cmake --build build --config Release --parallel
+      - name: Selftest (config + OCR)
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          BIN=build/selftest
+          [ -f build/Release/selftest.exe ] && BIN=build/Release/selftest.exe
+          "$BIN"
+      - name: Install tree
+        shell: bash
+        run: cmake --install build --config Release
+      - name: Package Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist/windows | Out-Null
+          Copy-Item -Recurse dist/install/* dist/windows/
+          & "$env:QT_ROOT_DIR/bin/windeployqt.exe" --release dist/windows/SnapTrans.exe
+          Compress-Archive -Path dist/windows/* -DestinationPath "dist/SnapTrans-windows-x64-portable.zip"
+          if (-not (Get-Command ISCC.exe -ErrorAction SilentlyContinue)) { choco install innosetup -y --no-progress }
+          $ver = (Select-String -Path CMakeLists.txt -Pattern 'VERSION ([0-9.]+)').Matches[0].Groups[1].Value
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DMyAppVersion=$ver" /Odist packaging/SnapTrans.iss
+      - name: Package macOS
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p dist
+          APP=$(find dist/install -name "SnapTrans.app" -maxdepth 3 | head -1)
+          "$QT_ROOT_DIR/bin/macdeployqt" "$APP" -dmg
+          mv "$(dirname "$APP")/SnapTrans.dmg" dist/SnapTrans-macos-arm64.dmg || mv SnapTrans.dmg dist/SnapTrans-macos-arm64.dmg
+      - name: Package Linux AppImage
+        if: runner.os == 'Linux'
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: |
+          mkdir -p dist/AppDir/usr
+          cp -r dist/install/* dist/AppDir/usr/ || true
+          wget -q https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          wget -q https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage
+          chmod +x linuxdeploy*.AppImage
+          export QMAKE="$QT_ROOT_DIR/bin/qmake"
+          ./linuxdeploy-x86_64.AppImage --appdir dist/AppDir --plugin qt --output appimage \
+            --executable dist/AppDir/usr/bin/SnapTrans \
+            --desktop-file dist/AppDir/usr/share/applications/snaptrans.desktop \
+            --icon-file dist/AppDir/usr/share/icons/hicolor/256x256/apps/snaptrans.png || true
+          ls *.AppImage 2>/dev/null && mv *.AppImage dist/SnapTrans-linux-x86_64.AppImage || tar -czf dist/SnapTrans-linux-x86_64.tar.gz -C dist/install .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SnapTrans-${{ matrix.artifact }}
+          path: |
+            dist/*.exe
+            dist/*.zip
+            dist/*.dmg
+            dist/*.AppImage
+            dist/*.tar.gz
+          if-no-files-found: warn
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/**/*
+          generate_release_notes: true
