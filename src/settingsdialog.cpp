@@ -537,16 +537,18 @@ void SettingsDialog::buildGeneralTab()
             "关闭后，截图工具栏的 OCR / 截图翻译会改用独立结果窗口。"));
         body->addWidget(m_desktopSprite);
 
-        body->addWidget(UiStyle::hint(QStringLiteral(
+        QString spriteHint = QStringLiteral(
             "• 应用自身界面目前为中文；系统文件对话框语言随“显示语言”切换。\n"
-            "• 桌面精灵小窗支持 OCR 剪贴板图片、截图 OCR / 截图翻译结果直接显示，以及文字翻译。\n"
+            "• 桌面精灵小窗支持 OCR 剪贴板图片、截图 OCR / 截图翻译结果直接显示，以及文字翻译。\n");
 #if defined(Q_OS_WIN)
+        spriteHint += QStringLiteral(
             "• 管理员模式自启通过计划任务实现，登录时以最高权限运行、不再弹 UAC（创建时可能弹一次）。\n"
-            "• 以管理员运行时才能截取管理员权限的程序窗口（如任务管理器）。"
+            "• 以管理员运行时才能截取管理员权限的程序窗口（如任务管理器）。");
 #else
-            "• 登录时启动通过系统自启机制实现（macOS LaunchAgent / Linux autostart）。"
+        spriteHint += QStringLiteral(
+            "• 登录时启动通过系统自启机制实现（macOS LaunchAgent / Linux autostart）。");
 #endif
-            ), page));
+        body->addWidget(UiStyle::hint(spriteHint, page));
     }
 
     // 当前状态（只读真实值）

@@ -523,6 +523,7 @@ void testCaptureHistory(const QString& baseDir)
         if (v.toObject().value(QStringLiteral("id")).toString() == ids.at(4))
             tombFound = true;
     check(tombFound, "history remove writes tombstone");
+    idx.close(); // Windows 上句柄未关闭会阻塞后续 QSaveFile 对 index.json 的替换
 
     // 重建实例：条目与墓碑都保留；clear 后墓碑仍在（防同步复活）
     CaptureHistory hist2(dir);
