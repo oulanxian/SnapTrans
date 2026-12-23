@@ -126,9 +126,10 @@ private:
 
     QScreen* m_screen = nullptr;
     const AppSettings* m_settings = nullptr;
-    QPixmap m_shot;      // 带 DPR 的整屏截图
+    QPixmap m_shot;      // 带 DPR 的整屏截图（多屏时为拼接后的虚拟桌面）
     QImage m_shotImage;  // 物理像素图像（取色/裁剪/马赛克用，DPR 已抹平）
-    qreal m_dpr = 1.0;
+    qreal m_dpr = 1.0;   // 拼接画布的基准 DPR（所有屏中的最大值）
+    QPoint m_virtOrigin; // 虚拟桌面左上角的全局逻辑坐标（本地坐标 = 全局 - 此值）
 
     State m_state = State::Idle;
     QPoint m_pressPt;        // 本次按下位置（本地逻辑坐标）

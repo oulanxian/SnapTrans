@@ -642,22 +642,45 @@ CaptureOverlay::CaptureOverlay(QScreen* screen, const AppSettings* settings, QWi
     // 不解引用空指针（settings 可空，保存时再判）。
     if (!m_screen)
         m_screen = QGuiApplication::primaryScreen();
-    m_dpr = m_screen ? m_screen->devicePixelRatio() : 1.0;
-    if (m_dpr <= 0)
-        m_dpr = 1.0;
 
-    // 先截图（此时自身窗口尚未显示，不会把自己拍进去）
-    if (m_screen)
-        m_shot = m_screen->grabWindow(0);
-    m_shotImage = m_shot.toImage();
-    // toImage() 会继承 DPR 元数据，导致后续 drawImage 按逻辑坐标解析
-    // 物理像素的源矩形（取样越界→放大镜/马赛克全黑）。统一抹掉。
-    m_shotImage.setDevicePixelRatio(1.0);
+    // 多屏支持：覆盖层铺满整个虚拟桌面，逐屏截图后拼接成一张大图。
+    // 画布物理像素 = 各屏在虚拟桌面中的逻辑偏移 × 基准 DPR（取所有屏最大值）；
+    // 同 DPR 多屏为无损整块拷贝，混合 DPR 时非基准屏做一次平滑重采样。
+    // 下游（选区裁剪 / toPhysical / 放大镜 / 标注）统一按「局部逻辑坐标 × m_dpr」
+    // 换算画布物理像素，与单屏时代的公式完全一致，无需逐处适配。
+    const QList<QScreen*> screens = QGuiApplication::screens();
+    const QRect virt = QGuiApplication::primaryScreen()->virtualGeometry();
+    m_virtOrigin = virt.topLeft();
+    m_dpr = 1.0;
+    for (QScreen* s : screens)
+        m_dpr = qMax(m_dpr, s ? s->devicePixelRatio() : 1.0);
+
+    QImage stitched(qRound(virt.width() * m_dpr), qRound(virt.height() * m_dpr),
+                    QImage::Format_ARGB32);
+    {
+        QPainter composer(&stitched);
+        composer.setRenderHint(QPainter::SmoothPixmapTransform);
+        for (QScreen* s : screens) {
+            if (!s)
+                continue;
+            QImage part = s->grabWindow(0).toImage();
+            part.setDevicePixelRatio(1.0);
+            if (part.isNull())
+                continue;
+            const QPointF tl = QPointF(s->geometry().topLeft() - virt.topLeft()) * m_dpr;
+            composer.drawImage(QRectF(tl, part.size()), part);
+        }
+    }
+    m_shotImage = stitched;
+    // QPixmap 背景需要 DPR 元数据，paintEvent 的 drawPixmap(QPoint(0,0))
+    // 才能按逻辑尺寸铺满整个虚拟桌面；物理像素源的矩形仍统一取 m_shotImage。
+    m_shot = QPixmap::fromImage(m_shotImage);
+    m_shot.setDevicePixelRatio(m_dpr);
 
     if (m_screen)
         setScreen(m_screen);
     setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
-    setGeometry(m_screen ? m_screen->geometry() : QRect(0, 0, 800, 600));
+    setGeometry(virt);
     setCursor(Qt::CrossCursor);
     setMouseTracking(true);
 
@@ -751,12 +774,34 @@ QRect CaptureOverlay::detectWindowRect() const
     if (!GetMonitorInfo(mon, &mi))
         return {};
 
-    // 物理像素 -> 本窗口本地逻辑坐标：本地坐标原点即本屏左上角，
-    // 只减显示器物理原点再除 DPR，不要再叠加屏幕逻辑原点（副屏会整体偏移）。
-    const QPointF tl((r.left - mi.rcMonitor.left) / m_dpr,
-                     (r.top - mi.rcMonitor.top) / m_dpr);
-    const QPointF br((r.right - mi.rcMonitor.left) / m_dpr,
-                     (r.bottom - mi.rcMonitor.top) / m_dpr);
+    // 窗口所在屏（按物理矩形最大交集；跨屏窗口取主要覆盖的那块屏，
+    // 与单屏时代「鼠标所在屏」近似的精度一致）。
+    QScreen* target = nullptr;
+    qreal bestArea = 0.0;
+    const QRectF winPhys(r.left, r.top, r.right - r.left, r.bottom - r.top);
+    for (QScreen* s : QGuiApplication::screens()) {
+        if (!s)
+            continue;
+        const qreal sd = s->devicePixelRatio();
+        const QRectF physRect(QPointF(s->geometry().topLeft()) * sd,
+                              QSizeF(s->geometry().size()) * sd);
+        const QRectF inter = winPhys.intersected(physRect);
+        const qreal area = inter.width() * inter.height();
+        if (area > bestArea) {
+            bestArea = area;
+            target = s;
+        }
+    }
+    if (!target)
+        return {};
+
+    // Win32 物理像素 -> 虚拟桌面本地逻辑坐标：屏内物理点 / 该屏 DPR 即得该屏
+    // 相对逻辑偏移，加该屏逻辑原点为全局逻辑，再减去虚拟桌面原点（可能为负）。
+    const qreal d = target->devicePixelRatio();
+    const QPointF tl(r.left / d + target->geometry().left() - m_virtOrigin.x(),
+                     r.top / d + target->geometry().top() - m_virtOrigin.y());
+    const QPointF br(r.right / d + target->geometry().left() - m_virtOrigin.x(),
+                     r.bottom / d + target->geometry().top() - m_virtOrigin.y());
     const QRect out = QRectF(tl, br).toAlignedRect().intersected(rect());
     if (out.width() < 8 || out.height() < 8)
         return {};
