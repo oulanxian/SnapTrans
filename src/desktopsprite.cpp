@@ -293,15 +293,19 @@ protected:
         p.setRenderHint(QPainter::SmoothPixmapTransform, true);
         const QPointF center(width() / 2.0, height() / 2.0 - 5);
 
-        // 素白底盘：细边框、无渐变、无装饰环，靠阴影分层
-        p.setPen(QPen(QColor(0xD3, 0xDE, 0xE6), 1.0));
-        p.setBrush(QColor(255, 255, 255, 250));
-        p.drawEllipse(center, 118, 118);
+        // 无底盘：除按钮外整个窗口透明；每个按钮下垫一圈柔和投影，
+        // 保证悬浮在任意壁纸上仍清晰可读。
+        const auto dropShadow = [&p](const QPointF& c, qreal r) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(20, 56, 80, 40));
+            p.drawEllipse(c + QPointF(0, 2.5), r, r);
+        };
 
         // 五个动作项：默认极浅底 + 细边；悬停为纯色深底（无渐变）
         for (int i = 0; i < kItems.size(); ++i) {
             const QPointF c = itemCenter(i);
             const bool hovered = (m_hover == i);
+            dropShadow(c, 28);
             if (hovered) {
                 p.setPen(Qt::NoPen);
                 p.setBrush(QColor(0x21, 0x74, 0x92));
@@ -323,6 +327,7 @@ protected:
         }
 
         // 中心：精灵标识，点击关闭
+        dropShadow(center, 37);
         p.setPen(QPen(QColor(0xCF, 0xDD, 0xE7), 1.0));
         p.setBrush(QColor(0xFA, 0xFC, 0xFD));
         p.drawEllipse(center, 37, 37);
@@ -341,9 +346,15 @@ protected:
                    Qt::AlignCenter, QStringLiteral("点击关闭"));
 
         // 底部小字：隐藏 / 退出（白色药丸底衬，压在任意壁纸上可读）
-        p.setPen(QPen(QColor(0xD8, 0xE2, 0xE9), 1.0));
-        p.setBrush(QColor(255, 255, 255, 238));
-        p.drawRoundedRect(QRectF(width() / 2.0 - 84, height() - 25, 168, 21), 10.5, 10.5);
+        {
+            const QRectF pill(width() / 2.0 - 84, height() - 25, 168, 21);
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(20, 56, 80, 36));
+            p.drawRoundedRect(pill.translated(0, 2), 10.5, 10.5);
+            p.setPen(QPen(QColor(0xD8, 0xE2, 0xE9), 1.0));
+            p.setBrush(QColor(255, 255, 255, 242));
+            p.drawRoundedRect(pill, 10.5, 10.5);
+        }
         f.setPointSize(8);
         p.setFont(f);
         p.setPen(m_hover == -2 ? QColor(0x0E, 0x6E, 0x8C) : QColor(0x5E, 0x76, 0x82));
