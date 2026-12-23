@@ -53,7 +53,25 @@
 #include <cmath>
 
 namespace {
-const QColor kAccent(45, 136, 255);
+// 叠加层强调色：与全局主题同步（选区边框、缩放手柄、选中标注框）
+QColor overlayAccent()
+{
+    return UiStyle::accentColor();
+}
+
+QColor iconAccent()
+{
+    return UiStyle::accentColor().lighter(135);
+}
+
+// 颜色混合：t=0 取 a，t=1 取 b（工具栏深底配色按强调色派生）
+QColor blendColor(const QColor& a, const QColor& b, qreal t)
+{
+    t = qBound(0.0, t, 1.0);
+    return QColor::fromRgbF(a.redF() + (b.redF() - a.redF()) * t,
+                            a.greenF() + (b.greenF() - a.greenF()) * t,
+                            a.blueF() + (b.blueF() - a.blueF()) * t);
+}
 
 // 手柄方位索引：0 左上 1 顶中 2 右上 3 右中 4 右下 5 底中 6 左下 7 左中
 QList<QPoint> handlePoints(const QRect& r)
@@ -163,7 +181,7 @@ enum IconId {
 
 const QColor kIconInk(233, 236, 245);
 const QColor kIconFeature(150, 212, 242);
-const QColor kIconAccent(69, 200, 232); // 唯一点缀色（蓝青）
+// 点缀色取全局强调色亮色变体（见 iconAccent()）：蓝青主题下接近原亮青色
 
 // 在 24×24 坐标系内绘制单个图标；ink 为主线条色
 void paintToolIcon(QPainter& p, IconId id, const QColor& ink)
@@ -174,7 +192,7 @@ void paintToolIcon(QPainter& p, IconId id, const QColor& ink)
     p.setPen(pen);
     p.setBrush(Qt::NoBrush);
     // 点缀色：主色已是浅蓝（OCR/翻译）时改用白色，避免同色糊成一片
-    const QColor accent = (ink == kIconFeature) ? QColor(255, 255, 255) : kIconAccent;
+    const QColor accent = (ink == kIconFeature) ? QColor(255, 255, 255) : iconAccent();
     auto dot = [&](const QPointF& c, qreal r, const QColor& col) {
         p.save();
         p.setPen(Qt::NoPen);
@@ -665,7 +683,7 @@ QIcon widthIcon(int w)
         for (int i = 0; i < 3; ++i) {
             const bool cur = (w <= 2 && i == 0) || (w >= 3 && w <= 5 && i == 1)
                              || (w >= 6 && i == 2);
-            QColor col = cur ? kIconAccent : kIconInk;
+            QColor col = cur ? iconAccent() : kIconInk;
             if (!cur)
                 col.setAlpha(110);
             QPen pen(col, widths[i] * 0.72);
@@ -933,19 +951,30 @@ void CaptureOverlay::buildToolbar()
 {
     auto* bar = new QFrame(this);
     bar->setObjectName(QStringLiteral("capToolbar"));
+    // 深色栏内的选中态 / OCR / 翻译按钮按当前强调色派生，与选区边框同色系
+    const QColor tbBase(0x20, 0x24, 0x2E);
+    const QColor tbAccent = UiStyle::accentColor();
+    const QColor tbCheckedBorder = tbAccent.lighter(130);
+    const QColor tbCheckedHover = tbAccent.lighter(112);
+    const QColor tbFeatBg = blendColor(tbBase, tbAccent, 0.28);
+    const QColor tbFeatBorder = blendColor(tbBase, tbAccent, 0.55);
+    const QColor tbFeatHover = blendColor(tbBase, tbAccent, 0.42);
+    const QColor tbFeatPressed = blendColor(tbBase, tbAccent, 0.62);
+    const QColor tbFeatHoverBorder = blendColor(tbBase, tbAccent, 0.72);
+    const QColor tbFeatText = blendColor(Qt::white, tbAccent, 0.22);
     bar->setStyleSheet(QStringLiteral(
         "#capToolbar { background:#20242E; border:1px solid #39404F; border-radius:14px; }"
         "#capToolbar QToolButton { background:transparent; border:1px solid transparent;"
         "  border-radius:10px; color:#E8EDF4; font-size:12px; font-weight:600; }"
         "#capToolbar QToolButton:hover { background:#303644; border-color:#454E60; }"
         "#capToolbar QToolButton:pressed { background:#3B4356; }"
-        "#capToolbar QToolButton:checked { background:#147FA3; border-color:#2FA3C7; }"
-        "#capToolbar QToolButton:checked:hover { background:#1A8FB4; }"
+        "#capToolbar QToolButton:checked { background:%1; border-color:%2; }"
+        "#capToolbar QToolButton:checked:hover { background:%3; }"
         "#capToolbar QToolButton:disabled { background:transparent; border-color:transparent; }"
-        "#capToolbar QToolButton[feature=\"true\"] { background:#17384A; border-color:#25657F;"
-        "  color:#BFE9F7; padding:0 10px; }"
-        "#capToolbar QToolButton[feature=\"true\"]:hover { background:#1E4A61; border-color:#2F87A8; }"
-        "#capToolbar QToolButton[feature=\"true\"]:pressed { background:#25657F; }"
+        "#capToolbar QToolButton[feature=\"true\"] { background:%4; border-color:%5;"
+        "  color:%6; padding:0 10px; }"
+        "#capToolbar QToolButton[feature=\"true\"]:hover { background:%7; border-color:%9; }"
+        "#capToolbar QToolButton[feature=\"true\"]:pressed { background:%8; }"
         "#capToolbar QToolButton#capClose:hover { background:#B23A3A; border-color:#C94F4F; }"
         "#capToolbar QToolButton#capClose:pressed { background:#932E2E; }"
         "#capToolbar QToolButton[groupBtn=\"true\"] { padding-right:6px; }"
@@ -953,7 +982,11 @@ void CaptureOverlay::buildToolbar()
         "  width:14px; border:none; background:transparent; }"
         "#capToolbar QToolButton[groupBtn=\"true\"]::menu-indicator {"
         "  image:none; width:0px; height:0px; }"
-        "#capToolbar QFrame[divider=\"true\"] { background:#3D4454; }"));
+        "#capToolbar QFrame[divider=\"true\"] { background:#3D4454; }")
+                            .arg(tbAccent.name(), tbCheckedBorder.name(), tbCheckedHover.name(),
+                                 tbFeatBg.name(), tbFeatBorder.name(), tbFeatText.name(),
+                                 tbFeatHover.name(), tbFeatPressed.name(),
+                                 tbFeatHoverBorder.name()));
     auto* shadow = new QGraphicsDropShadowEffect(bar);
     shadow->setBlurRadius(30);
     shadow->setOffset(0, 6);
@@ -1354,7 +1387,8 @@ void CaptureOverlay::drawRegion(QPainter& p, const QRect& r) const
 
 void CaptureOverlay::drawChrome(QPainter& p, const QRect& r, bool dashed) const
 {
-    QPen pen(kAccent, 1);
+    const QColor accent = overlayAccent();
+    QPen pen(accent, 1);
     pen.setStyle(dashed ? Qt::DashLine : Qt::SolidLine);
     p.setPen(pen);
     p.setBrush(Qt::NoBrush);
@@ -1362,7 +1396,7 @@ void CaptureOverlay::drawChrome(QPainter& p, const QRect& r, bool dashed) const
 
     if (!dashed) {
         p.setPen(QPen(Qt::white, 1));
-        p.setBrush(kAccent);
+        p.setBrush(accent);
         for (const QPoint& pt : handlePoints(r))
             p.drawRect(QRect(pt - QPoint(kHandleSize / 2, kHandleSize / 2),
                              QSize(kHandleSize, kHandleSize)));
@@ -1723,7 +1757,7 @@ void CaptureOverlay::paintEvent(QPaintEvent*)
         drawChrome(p, sel, !handles);
         // 选中标注的虚线框
         if (m_tool == Tool::Select && m_hitAnnoIndex >= 0 && m_hitAnnoIndex < m_annos.size()) {
-            QPen dp(kAccent, 1, Qt::DashLine);
+            QPen dp(overlayAccent(), 1, Qt::DashLine);
             p.setPen(dp);
             p.setBrush(Qt::NoBrush);
             p.drawRect(annoBounding(m_annos[m_hitAnnoIndex]));

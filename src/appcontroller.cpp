@@ -123,6 +123,9 @@ QStringList AppController::registerHotkeys()
 void AppController::start()
 {
     m_settings.load();
+    // 启动即套用已保存的强调色主题（此前仅在设置变更/重载时应用，重启后回落到默认蓝青）
+    if (QApplication* app = qobject_cast<QApplication*>(QCoreApplication::instance()))
+        UiStyle::setAccent(*app, m_settings.accent);
     // 数据层：截图历史 / 生词本 / 术语表 / 云同步引擎（全局各一份）
     m_history = new CaptureHistory(this);
     m_history->setLimit(m_settings.historyLimit);

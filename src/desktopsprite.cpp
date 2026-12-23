@@ -156,13 +156,15 @@ QPixmap makeAvatar(const QPixmap& sprite, int size)
 // 统一线宽、圆角端点的蓝青线性图标（QPainter 绘制，2 倍图保证高 DPI 清晰）
 enum class IconKind { Scan, Camera, Clipboard, Copy, Download, Trash, Globe, Gear, ChevronDown, History };
 
-QIcon lineIcon(IconKind kind, const QColor& color = QColor(0x2E, 0x7F, 0xA8))
+QIcon lineIcon(IconKind kind, const QColor& color = QColor())
 {
+    // 默认取全局强调色，图标随主题即时变化
+    const QColor ink = color.isValid() ? color : UiStyle::accentColor();
     QPixmap pm(40, 40);
     pm.fill(Qt::transparent);
     QPainter p(&pm);
     p.setRenderHint(QPainter::Antialiasing, true);
-    QPen pen(color, 3.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+    QPen pen(ink, 3.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
     p.setPen(pen);
     p.setBrush(Qt::NoBrush);
     switch (kind) {
@@ -245,7 +247,7 @@ QIcon lineIcon(IconKind kind, const QColor& color = QColor(0x2E, 0x7F, 0xA8))
 
 void withIcon(QPushButton* btn, IconKind kind, bool onPrimary = false)
 {
-    btn->setIcon(lineIcon(kind, onPrimary ? QColor(Qt::white) : QColor(0x2E, 0x7F, 0xA8)));
+    btn->setIcon(lineIcon(kind, onPrimary ? QColor(Qt::white) : UiStyle::accentColor()));
     btn->setIconSize(QSize(16, 16));
 }
 
@@ -313,10 +315,11 @@ protected:
             p.setPen(Qt::NoPen);
             p.setBrush(QColor(20, 56, 80, qRound(40 * m_openT)));
             p.drawEllipse(c + QPointF(0, 2.5), r, r); // 柔和投影
-            p.setPen(QPen(lerp(QColor(0xE2, 0xEA, 0xEF), QColor(0x21, 0x74, 0x92), hp), 1.0));
-            p.setBrush(lerp(QColor(0xF6, 0xFA, 0xFC), QColor(0x21, 0x74, 0x92), hp));
+            const QColor acc = UiStyle::accentColor();
+            p.setPen(QPen(lerp(QColor(0xE2, 0xEA, 0xEF), acc, hp), 1.0));
+            p.setBrush(lerp(QColor(0xF6, 0xFA, 0xFC), acc, hp));
             p.drawEllipse(c, r, r);
-            const QColor fg = lerp(QColor(0x2E, 0x7F, 0xA8), QColor(Qt::white), hp);
+            const QColor fg = lerp(acc, QColor(Qt::white), hp);
             const QPixmap icon = lineIcon(kItems.at(i).icon, fg).pixmap(40, 40);
             const qreal ir = 17.0 * grow;
             p.drawPixmap(QRectF(c.x() - ir / 2, c.y() - r * 0.62, ir, ir), icon, icon.rect());
@@ -344,7 +347,7 @@ protected:
                 QFont f = font();
                 f.setPointSize(8);
                 p.setFont(f);
-                p.setPen(m_hover == -2 ? QColor(0x0E, 0x6E, 0x8C) : QColor(0x5E, 0x76, 0x82));
+                p.setPen(m_hover == -2 ? UiStyle::accentColor().darker(118) : QColor(0x5E, 0x76, 0x82));
                 p.drawText(hideRect(), Qt::AlignCenter, QStringLiteral("隐藏精灵"));
                 p.setPen(m_hover == -3 ? QColor(0xC0, 0x39, 0x2B) : QColor(0x5E, 0x76, 0x82));
                 p.drawText(quitRect(), Qt::AlignCenter, QStringLiteral("退出"));
@@ -598,45 +601,17 @@ void DesktopSprite::buildPanel()
 
     auto* card = new QFrame(m_panel);
     card->setObjectName(QStringLiteral("spritePanel"));
-    // 素色卡片 + 细边框（不用渐变与大圆角，避免塑料感）
-    card->setStyleSheet(QStringLiteral(
-        "QFrame#spritePanel{background:#F5F9FB;border:1px solid #D0E0E8;border-radius:12px;}"
-        "QFrame#spritePanel QPlainTextEdit{background:#FFFFFF;border:1px solid #DCE8F0;"
-        "border-radius:7px;padding:8px;}"
-        "QFrame#spritePanel QPlainTextEdit:focus{border:1px solid #4FA8C9;}"
-        "QFrame#spritePanel QPushButton{background:#FFFFFF;border:1px solid #D3E2EC;"
-        "border-radius:6px;padding:4px 11px;color:#2B3A47;}"
-        "QFrame#spritePanel QPushButton:hover{background:#EDF6FA;border-color:#9CC8DC;color:#1E6E8C;}"
-        "QFrame#spritePanel QPushButton:disabled{background:#F2F6F8;border-color:#E2EBF0;color:#A9B8C2;}"
-        "QFrame#spritePanel QPushButton[variant=\"primary\"]{background:#2E8FB5;border-color:#2E8FB5;"
-        "color:#FFFFFF;font-weight:600;}"
-        "QFrame#spritePanel QPushButton[variant=\"primary\"]:hover{background:#267E9F;color:#FFFFFF;}"
-        "QFrame#spritePanel QPushButton[variant=\"primary\"]:disabled{background:#B9D9E8;"
-        "border-color:#B9D9E8;color:#FFFFFF;}"
-        "QFrame#spritePanel QPushButton[variant=\"ghost\"]{background:transparent;border-color:transparent;"
-        "color:#5E7484;}"
-        "QFrame#spritePanel QPushButton[variant=\"ghost\"]:hover{background:#E2EFF5;color:#1E6E8C;}"
-        "QFrame#spritePanel QPushButton[segment=\"true\"]{background:#E6EFF3;border:1px solid transparent;"
-        "color:#5E7484;padding:4px 12px;font-weight:600;}"
-        "QFrame#spritePanel QPushButton[segment=\"true\"]:checked{background:#FFFFFF;"
-        "border:1px solid #9CC8DC;color:#1E6E8C;}"
-        "QFrame#spritePanel QListWidget{background:#FFFFFF;border:1px solid #DCE8F0;border-radius:7px;"
-        "padding:3px;outline:0;}"
-        "QFrame#spritePanel QListWidget::item{padding:2px 6px;border-radius:5px;color:#3A4A57;}"
-        "QFrame#spritePanel QListWidget::item:hover{background:#EDF6FA;}"
-        "QFrame#spritePanel QListWidget::item:selected{background:#DDEEF6;color:#1E6E8C;}"
-        "QFrame#spritePanel QLabel[role=\"badge\"]{color:#1E6E8C;background:#E0F0F6;"
-        "border:1px solid #C4DFEC;}"));
+    // 卡片、输入区、分段控件与列表样式统一由全局 QSS 提供（随强调色主题切换）
     auto* shadow = new QGraphicsDropShadowEffect(card);
-    shadow->setBlurRadius(32);
+    shadow->setBlurRadius(34);
     shadow->setOffset(0, 8);
-    shadow->setColor(QColor(24, 62, 88, 58));
+    shadow->setColor(QColor(24, 62, 88, 52));
     card->setGraphicsEffect(shadow);
     outer->addWidget(card);
 
     auto* lay = new QVBoxLayout(card);
-    lay->setContentsMargins(12, 10, 12, 10);
-    lay->setSpacing(7);
+    lay->setContentsMargins(14, 12, 14, 12);
+    lay->setSpacing(8);
 
     // ---------------- 标题区：头像 + 名称/状态行 ----------------
     auto* head = new QHBoxLayout;
@@ -668,16 +643,19 @@ void DesktopSprite::buildPanel()
     head->addWidget(collapseBtn, 0, Qt::AlignVCenter);
     lay->addLayout(head);
 
-    // ---------------- 模式切换 ----------------
-    auto* segRow = new QHBoxLayout;
-    segRow->setSpacing(6);
-    m_ocrTabBtn = new QPushButton(QStringLiteral("OCR 文字提取"), card);
+    // ---------------- 模式切换（分段轨道：浅底槽 + 选中白胶囊） ----------------
+    auto* segTrack = new QFrame(card);
+    segTrack->setObjectName(QStringLiteral("segTrack"));
+    auto* segRow = new QHBoxLayout(segTrack);
+    segRow->setContentsMargins(3, 3, 3, 3);
+    segRow->setSpacing(4);
+    m_ocrTabBtn = new QPushButton(QStringLiteral("OCR 文字提取"), segTrack);
     withIcon(m_ocrTabBtn, IconKind::Scan);
     m_ocrTabBtn->setProperty("segment", true);
     m_ocrTabBtn->setCheckable(true);
     m_ocrTabBtn->setCursor(Qt::PointingHandCursor);
     m_ocrTabBtn->setToolTip(QStringLiteral("识别图片文字，结果直接显示在精灵小窗里"));
-    m_transTabBtn = new QPushButton(QStringLiteral("翻译"), card);
+    m_transTabBtn = new QPushButton(QStringLiteral("翻译"), segTrack);
     withIcon(m_transTabBtn, IconKind::Globe);
     m_transTabBtn->setProperty("segment", true);
     m_transTabBtn->setCheckable(true);
@@ -685,7 +663,7 @@ void DesktopSprite::buildPanel()
     m_transTabBtn->setToolTip(QStringLiteral("输入、粘贴或截图识别后翻译"));
     segRow->addWidget(m_ocrTabBtn, 1);
     segRow->addWidget(m_transTabBtn, 1);
-    lay->addLayout(segRow);
+    lay->addWidget(segTrack);
 
     // ---------------- 内容页 ----------------
     m_stack = new QStackedWidget(card);
@@ -1767,9 +1745,14 @@ void DesktopSprite::paintEvent(QPaintEvent*)
     else if (m_feedbackKind == 1)
         halo = QColor(0x35, 0xB5, 0x8F, 200);
     else if (m_ocrBusy)
-        halo = QColor(0x3E, 0xC6, 0xD8, 130 + int(70 * (0.5 + 0.5 * std::sin(m_frames * 0.3))));
-    else if (m_hover || m_panelOpen)
-        halo = QColor(0x4F, 0xA8, 0xC9, m_panelOpen ? 150 : 100);
+        halo = QColor::fromRgbF(UiStyle::accentColor().lighter(135).redF(),
+                                UiStyle::accentColor().lighter(135).greenF(),
+                                UiStyle::accentColor().lighter(135).blueF(),
+                                (130 + int(70 * (0.5 + 0.5 * std::sin(m_frames * 0.3)))) / 255.0);
+    else if (m_hover || m_panelOpen) {
+        const QColor hi = UiStyle::accentColor().lighter(135);
+        halo = QColor(hi.red(), hi.green(), hi.blue(), m_panelOpen ? 150 : 100);
+    }
     if (halo.isValid()) {
         p.setPen(QPen(halo, 2.2));
         p.setBrush(Qt::NoBrush);
@@ -1800,11 +1783,12 @@ void DesktopSprite::paintEvent(QPaintEvent*)
             p.restore();
         }
     } else {
-        // 资源缺失时的占位（不应发生）：浅蓝圆角块 + 问号
-        p.setPen(QPen(QColor(0x9C, 0xC8, 0xDC), 1.6));
-        p.setBrush(QColor(0xE3, 0xF1, 0xF8));
+        // 资源缺失时的占位（不应发生）：强调色浅底圆角块 + 问号
+        const QColor acc = UiStyle::accentColor();
+        p.setPen(QPen(acc.lighter(150), 1.6));
+        p.setBrush(acc.lighter(190));
         p.drawRoundedRect(area, 24, 24);
-        p.setPen(QColor(0x1E, 0x6E, 0x8C));
+        p.setPen(acc.darker(115));
         QFont f = font();
         f.setPointSize(28);
         f.setBold(true);
@@ -1816,10 +1800,11 @@ void DesktopSprite::paintEvent(QPaintEvent*)
     if (m_ocrBusy && !m_sprite.isNull()) {
         const qreal t = (m_frames % 44) / 44.0;
         const qreal y = spriteRect.top() + t * spriteRect.height();
+        const QColor scan = UiStyle::accentColor().lighter(135);
         QLinearGradient band(spriteRect.left(), 0, spriteRect.right(), 0);
-        band.setColorAt(0.0, QColor(0x3E, 0xC6, 0xD8, 0));
-        band.setColorAt(0.5, QColor(0x3E, 0xC6, 0xD8, 95));
-        band.setColorAt(1.0, QColor(0x3E, 0xC6, 0xD8, 0));
+        band.setColorAt(0.0, QColor(scan.red(), scan.green(), scan.blue(), 0));
+        band.setColorAt(0.5, QColor(scan.red(), scan.green(), scan.blue(), 95));
+        band.setColorAt(1.0, QColor(scan.red(), scan.green(), scan.blue(), 0));
         p.save();
         QPainterPath clip;
         clip.addRoundedRect(spriteRect, 18, 18);
@@ -1827,7 +1812,7 @@ void DesktopSprite::paintEvent(QPaintEvent*)
         p.setPen(Qt::NoPen);
         p.setBrush(band);
         p.drawRect(QRectF(spriteRect.left(), y - 9, spriteRect.width(), 18));
-        p.setPen(QPen(QColor(0x3E, 0xC6, 0xD8, 190), 1.8));
+        p.setPen(QPen(QColor(scan.red(), scan.green(), scan.blue(), 190), 1.8));
         p.drawLine(QPointF(spriteRect.left() + 4, y), QPointF(spriteRect.right() - 4, y));
         p.restore();
     }

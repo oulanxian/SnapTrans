@@ -27,6 +27,9 @@ void apply(QApplication& app);
 void setAccent(QApplication& app, const QString& name);
 // 当前强调色名称
 QString accentName();
+// 当前强调色（默认蓝青 #1488A6）：自绘控件（选区手柄、放大镜、徽标等）与
+// 内联样式取同一套强调色，保证主题切换后全界面色彩一致。
+QColor accentColor();
 
 // 给单个下拉框套统一弹出层（自定义 delegate 行渲染）；apply() 已自动覆盖，
 // 仅在需要提前定制（如预览 harness）时显式调用，重复调用无副作用。

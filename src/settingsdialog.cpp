@@ -208,8 +208,8 @@ QVBoxLayout* addSection(QVBoxLayout* pageLay, QWidget* page, const QString& titl
 {
     auto* card = UiStyle::card(page);
     auto* body = new QVBoxLayout(card);
-    body->setContentsMargins(14, 10, 14, 12);
-    body->setSpacing(7);
+    body->setContentsMargins(16, 12, 16, 14);
+    body->setSpacing(8);
     body->addWidget(UiStyle::section(title, card));
     pageLay->addWidget(card);
     return body;
@@ -255,12 +255,12 @@ QLabel* addStatusRow(QVBoxLayout* body, QWidget* page, const QString& label, con
     auto* row = new QHBoxLayout;
     row->setSpacing(12);
     auto* name = new QLabel(label, page);
-    name->setStyleSheet(QStringLiteral("color:#6B8591; font-size:12px; background:transparent;"));
+    name->setStyleSheet(QStringLiteral("color:#738892; font-size:12px; background:transparent;"));
     name->setFixedWidth(92);
     auto* val = new QLabel(value, page);
     val->setWordWrap(true);
     val->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    val->setStyleSheet(QStringLiteral("color:#1D3542; font-size:12px; background:transparent;"));
+    val->setStyleSheet(QStringLiteral("color:#1E2E37; font-size:12px; background:transparent;"));
     row->addWidget(name, 0, Qt::AlignTop);
     row->addWidget(val, 1);
     body->addLayout(row);
@@ -277,6 +277,15 @@ QString engineDisplayName(const QString& code, const QString& aiModel = QString(
     if (code == QLatin1String("google_free")) return QStringLiteral("Google 免费接口");
     if (code == QLatin1String("mymemory")) return QStringLiteral("MyMemory（在线）");
     return code;
+}
+
+// AI 状态行：0 普通进度、1 成功（绿）、2 失败（红），样式由全局 role=status 提供
+void setAiStatus(QLabel* label, const QString& text, int kind)
+{
+    if (!label)
+        return;
+    label->setProperty("saved", kind == 1);
+    UiStyle::setStatus(label, text, kind == 2);
 }
 
 // AI 协议默认 Base URL（协议切换且输入框仍为旧默认时自动换成新默认）
@@ -351,12 +360,6 @@ SettingsDialog::SettingsDialog(AppSettings* settings, QWidget* parent)
     auto* nav = new QFrame(this);
     nav->setObjectName(QStringLiteral("settingsNav"));
     nav->setFixedWidth(164);
-    nav->setStyleSheet(QStringLiteral(
-        "#settingsNav { background:#FFFFFF; border:1px solid #DCE8F0; border-radius:14px; }"
-        "#settingsNav QPushButton { background:transparent; border:none; border-radius:10px;"
-        "  color:#3D5A68; font-size:13px; text-align:left; padding:0 12px; }"
-        "#settingsNav QPushButton:hover { background:#EDF6FA; color:#1E6E8C; }"
-        "#settingsNav QPushButton:checked { background:#DDEFF6; color:#0E6E8C; font-weight:600; }"));
     auto* navLay = new QVBoxLayout(nav);
     navLay->setContentsMargins(8, 10, 8, 10);
     navLay->setSpacing(4);
@@ -369,7 +372,7 @@ SettingsDialog::SettingsDialog(AppSettings* settings, QWidget* parent)
     };
     for (int i = 0; i < 7; ++i) {
         auto* btn = new QPushButton(
-            UiStyle::lineIcon(QString::fromUtf8(kNavItems[i].icon), QColor(0x2E, 0x7F, 0xA8), 19),
+            UiStyle::lineIcon(QString::fromUtf8(kNavItems[i].icon), QColor(0x54, 0x6E, 0x79), 19),
             QString::fromUtf8(kNavItems[i].title), nav);
         btn->setCheckable(true);
         btn->setFixedHeight(40);
@@ -438,7 +441,7 @@ void SettingsDialog::addPageStatus(QVBoxLayout* pageLay, QWidget* page)
     auto* label = new QLabel(page);
     label->setWordWrap(true);
     label->setMinimumHeight(16);
-    label->setStyleSheet(QStringLiteral("font-size:12px; background:transparent;"));
+    label->setProperty("role", "status");
     pageLay->addWidget(label);
     m_pageStatus.append(label); // 构建顺序与页面下标一致
 }
@@ -448,10 +451,8 @@ void SettingsDialog::showStatus(int pageIndex, const QString& text, bool isError
     if (pageIndex < 0 || pageIndex >= m_pageStatus.size())
         return;
     QLabel* label = m_pageStatus.at(pageIndex);
-    label->setText(text);
-    label->setStyleSheet(isError
-                             ? QStringLiteral("color:#C0392B; font-size:12px; background:transparent;")
-                             : QStringLiteral("color:#1E8449; font-size:12px; background:transparent;"));
+    label->setProperty("saved", !isError);
+    UiStyle::setStatus(label, text, isError);
     label->setProperty("transient", !isError);
     if (!isError)
         m_statusTimer->start();
@@ -527,6 +528,19 @@ void SettingsDialog::buildGeneralTab()
             m_autoStart->setCurrentIndex(m_autoStart->count() - 1);
         }
         form->addRow(QStringLiteral("开机自启动"), m_autoStart);
+
+        // 强调色主题：与其他下拉框同列对齐，选中后全局即时生效
+        m_accentCombo = new QComboBox(page);
+        const std::pair<const char*, const char*> accents[] = {
+            {"teal", "蓝青（默认）"}, {"indigo", "靛蓝"}, {"violet", "紫罗兰"},
+            {"green", "松绿"}, {"graphite", "石墨"},
+        };
+        for (const auto& [key, label] : accents)
+            m_accentCombo->addItem(QString::fromUtf8(label), QString::fromLatin1(key));
+        if (int i = m_accentCombo->findData(m_settings->accent); i >= 0)
+            m_accentCombo->setCurrentIndex(i);
+        m_accentCombo->setToolTip(QStringLiteral("按钮、标签、勾选框与自绘控件的主色，切换后所有窗口立即跟随"));
+        form->addRow(QStringLiteral("强调色"), m_accentCombo);
         body->addLayout(form);
 
         m_desktopSprite = new QCheckBox(
@@ -537,23 +551,7 @@ void SettingsDialog::buildGeneralTab()
             "关闭后，截图工具栏的 OCR / 截图翻译会改用独立结果窗口。"));
         body->addWidget(m_desktopSprite);
 
-        // 强调色主题 + 截图时隐藏自有窗口
-        auto* accentRow = new QHBoxLayout;
-        accentRow->setSpacing(8);
-        m_accentCombo = new QComboBox(page);
-        const std::pair<const char*, const char*> accents[] = {
-            {"teal", "蓝青（默认）"}, {"indigo", "靛蓝"}, {"violet", "紫罗兰"},
-            {"green", "松绿"}, {"graphite", "石墨"},
-        };
-        for (const auto& [key, label] : accents)
-            m_accentCombo->addItem(QString::fromUtf8(label), QString::fromLatin1(key));
-        if (int i = m_accentCombo->findData(m_settings->accent); i >= 0)
-            m_accentCombo->setCurrentIndex(i);
-        accentRow->addWidget(UiStyle::section(QStringLiteral("强调色"), page), 0, Qt::AlignVCenter);
-        accentRow->addWidget(m_accentCombo);
-        accentRow->addStretch(1);
-        body->addLayout(accentRow);
-
+        // 截图时隐藏自有窗口
         m_hideOnCapture = new QCheckBox(
             QStringLiteral("截图时自动隐藏桌面精灵与贴图（截完恢复）"), page);
         m_hideOnCapture->setChecked(m_settings->hideWindowsOnCapture);
@@ -881,7 +879,7 @@ void SettingsDialog::buildTranslateTab()
         m_aiStatus = new QLabel(page);
         m_aiStatus->setWordWrap(true);
         m_aiStatus->setMinimumHeight(16);
-        m_aiStatus->setStyleSheet(QStringLiteral("font-size:12px; background:transparent;"));
+        m_aiStatus->setProperty("role", "status");
         body->addWidget(m_aiStatus);
 
         body->addWidget(UiStyle::hint(QStringLiteral(
@@ -982,9 +980,15 @@ void SettingsDialog::applyEngineUi()
     m_localBrowseBtn->setEnabled(local);
     m_localThreads->setEnabled(local);
     if (m_aiCard) {
-        m_aiCard->setStyleSheet(engine == QLatin1String("ai")
-                                    ? QStringLiteral("QFrame#card { background:#FFFFFF; border:1px solid #2E7FA8; border-radius:10px; }")
-                                    : QString());
+        const bool active = engine == QLatin1String("ai");
+        if (m_aiCard->property("highlight").toBool() != active) {
+            m_aiCard->setProperty("highlight", active);
+            if (QStyle* s = m_aiCard->style()) {
+                s->unpolish(m_aiCard);
+                s->polish(m_aiCard);
+            }
+            m_aiCard->update();
+        }
     }
 }
 
@@ -1013,8 +1017,7 @@ void SettingsDialog::fetchAiModels()
 
     m_aiFetchBtn->setEnabled(false);
     m_aiTestBtn->setEnabled(false);
-    m_aiStatus->setStyleSheet(QStringLiteral("color:#6B8591; font-size:12px; background:transparent;"));
-    m_aiStatus->setText(QStringLiteral("正在获取模型列表…"));
+    setAiStatus(m_aiStatus, QStringLiteral("正在获取模型列表…"), 0);
 
     Translator* translator = makeFormTranslator(
         this, protocol, baseUrl, m_aiApiKey->text().trimmed(), currentModel,
@@ -1030,9 +1033,8 @@ void SettingsDialog::fetchAiModels()
         self->m_aiFetchBtn->setEnabled(true);
         self->m_aiTestBtn->setEnabled(true);
         if (!ok) {
-            self->m_aiStatus->setStyleSheet(
-                QStringLiteral("color:#C0392B; font-size:12px; background:transparent;"));
-            self->m_aiStatus->setText(QStringLiteral("获取模型列表失败：%1").arg(error));
+            setAiStatus(self->m_aiStatus,
+                        QStringLiteral("获取模型列表失败：%1").arg(error), 2);
             return;
         }
         {
@@ -1041,10 +1043,8 @@ void SettingsDialog::fetchAiModels()
             self->m_aiModel->addItems(models);
             self->m_aiModel->setCurrentText(currentModel); // 保留当前选中（不在列表也可手填保留）
         }
-        self->m_aiStatus->setStyleSheet(
-            QStringLiteral("color:#1E8449; font-size:12px; background:transparent;"));
-        self->m_aiStatus->setText(QStringLiteral("已获取 %1 个模型，可在上方下拉选择。")
-                                      .arg(models.size()));
+        setAiStatus(self->m_aiStatus,
+                    QStringLiteral("已获取 %1 个模型，可在上方下拉选择。").arg(models.size()), 1);
         self->scheduleSave();
     });
 }
@@ -1058,8 +1058,7 @@ void SettingsDialog::testAiConnection()
 
     m_aiFetchBtn->setEnabled(false);
     m_aiTestBtn->setEnabled(false);
-    m_aiStatus->setStyleSheet(QStringLiteral("color:#6B8591; font-size:12px; background:transparent;"));
-    m_aiStatus->setText(QStringLiteral("正在测试连接…"));
+    setAiStatus(m_aiStatus, QStringLiteral("正在测试连接…"), 0);
 
     Translator* translator = makeFormTranslator(
         this, protocol, baseUrl, m_aiApiKey->text().trimmed(),
@@ -1073,13 +1072,11 @@ void SettingsDialog::testAiConnection()
             return;
         self->m_aiFetchBtn->setEnabled(true);
         self->m_aiTestBtn->setEnabled(true);
-        self->m_aiStatus->setStyleSheet(
-            ok ? QStringLiteral("color:#1E8449; font-size:12px; background:transparent;")
-               : QStringLiteral("color:#C0392B; font-size:12px; background:transparent;"));
-        self->m_aiStatus->setText(ok ? (message.isEmpty()
-                                            ? QStringLiteral("连接成功。")
+        setAiStatus(self->m_aiStatus,
+                    ok ? (message.isEmpty() ? QStringLiteral("连接成功。")
                                             : QStringLiteral("连接成功：%1").arg(message))
-                                     : QStringLiteral("连接失败：%1").arg(message));
+                       : QStringLiteral("连接失败：%1").arg(message),
+                    ok ? 1 : 2);
     });
 }
 

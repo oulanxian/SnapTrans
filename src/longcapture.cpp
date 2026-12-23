@@ -1,5 +1,7 @@
 #include "longcapture.h"
 
+#include "uistyle.h"
+
 #include <QCloseEvent>
 #include <QCoreApplication>
 #include <QCursor>
@@ -458,7 +460,8 @@ void LongCaptureSession::buildUi()
     setAttribute(Qt::WA_TranslucentBackground);
     setAttribute(Qt::WA_StyledBackground); // QWidget 子类靠它画 QSS 背景/圆角
     setObjectName(QStringLiteral("longCapBar"));
-    // 与 CaptureOverlay 深色工具栏一致
+    // 与 CaptureOverlay 深色工具栏一致；选中态/主按钮取全局强调色系
+    const QColor lcAccent = UiStyle::accentColor();
     setStyleSheet(QStringLiteral(
         "#longCapBar { background:#20242E; border:1px solid #39404F; border-radius:14px; }"
         "#longCapBar QLabel { color:#E8EDF4; font-size:12px; background:transparent; }"
@@ -468,11 +471,13 @@ void LongCaptureSession::buildUi()
         "  padding:6px 12px; }"
         "#longCapBar QToolButton:hover { background:#303644; }"
         "#longCapBar QToolButton:pressed { background:#3B4356; }"
-        "#longCapBar QToolButton:checked { background:#147FA3; border-color:#2FA3C7; }"
+        "#longCapBar QToolButton:checked { background:%1; border-color:%2; }"
         "#longCapBar QToolButton:disabled { color:#5C6675; border-color:#333A47; }"
-        "#longCapBar QToolButton#finishBtn { background:#147FA3; border-color:#2FA3C7; }"
-        "#longCapBar QToolButton#finishBtn:hover { background:#1A8FB4; }"
-        "#longCapBar QToolButton#cancelBtn:hover { background:#B23A3A; border-color:#C94F4F; }"));
+        "#longCapBar QToolButton#finishBtn { background:%1; border-color:%2; }"
+        "#longCapBar QToolButton#finishBtn:hover { background:%3; }"
+        "#longCapBar QToolButton#cancelBtn:hover { background:#B23A3A; border-color:#C94F4F; }")
+                      .arg(lcAccent.name(), lcAccent.lighter(130).name(),
+                           lcAccent.lighter(112).name()));
 
     auto* row = new QHBoxLayout(this);
     row->setContentsMargins(10, 10, 10, 10);

@@ -32,10 +32,22 @@
 
 namespace {
 constexpr char kPreviewEmpty[] = "把图片拖到这里\n或点击「粘贴图片 / 打开图片」";
-constexpr char kPreviewStyle[] =
-    "QLabel{background:#F7F9FC;border:1px dashed #CFD8E6;border-radius:8px;color:#8A94A6;}";
-constexpr char kPreviewDragStyle[] =
-    "QLabel{background:#EAF4FA;border:2px dashed #4FA8C9;border-radius:8px;color:#1E6E8C;}";
+QString previewEmptyStyle()
+{
+    return QStringLiteral(
+        "QLabel{background:#F7F9FC;border:1px dashed #CFD8E6;border-radius:8px;color:#8A94A6;}");
+}
+QString previewDragStyle()
+{
+    // 拖入图片的落点高亮跟随全局强调色
+    const QColor acc = UiStyle::accentColor();
+    const QColor tint = QColor::fromRgbF(acc.redF() * 0.10 + 0.90,
+                                         acc.greenF() * 0.10 + 0.90,
+                                         acc.blueF() * 0.10 + 0.90);
+    return QStringLiteral(
+               "QLabel{background:%1;border:2px dashed %2;border-radius:8px;color:%3;}")
+        .arg(tint.name(), acc.name(), acc.darker(135).name());
+}
 constexpr int kPreviewMaxSide = 1600; // 预览降采样上限
 
 bool looksLikeImageFile(const QString& path)
@@ -135,7 +147,7 @@ OcrToolWindow::OcrToolWindow(QWidget* parent)
     m_preview->setMinimumWidth(260);
     m_preview->setMinimumHeight(200);
     m_preview->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
-    m_preview->setStyleSheet(QString::fromUtf8(kPreviewStyle));
+    m_preview->setStyleSheet(previewEmptyStyle());
     m_preview->setText(QString::fromUtf8(kPreviewEmpty));
     pl->addWidget(m_preview, 1);
 
@@ -454,7 +466,7 @@ void OcrToolWindow::dragEnterEvent(QDragEnterEvent* e)
     }
     if (ok) {
         e->acceptProposedAction();
-        m_preview->setStyleSheet(QString::fromUtf8(kPreviewDragStyle)); // 拖放视觉反馈
+        m_preview->setStyleSheet(previewDragStyle()); // 拖放视觉反馈
         setStatus(QStringLiteral("松开鼠标即可识别这张图片"));
     } else {
         e->ignore();
@@ -464,13 +476,13 @@ void OcrToolWindow::dragEnterEvent(QDragEnterEvent* e)
 
 void OcrToolWindow::dragLeaveEvent(QDragLeaveEvent* e)
 {
-    m_preview->setStyleSheet(QString::fromUtf8(kPreviewStyle));
+    m_preview->setStyleSheet(previewEmptyStyle());
     QWidget::dragLeaveEvent(e);
 }
 
 void OcrToolWindow::dropEvent(QDropEvent* e)
 {
-    m_preview->setStyleSheet(QString::fromUtf8(kPreviewStyle));
+    m_preview->setStyleSheet(previewEmptyStyle());
     const QMimeData* md = e->mimeData();
     if (!md)
         return;

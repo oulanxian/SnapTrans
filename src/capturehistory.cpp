@@ -341,15 +341,20 @@ HistoryPanel::HistoryPanel(CaptureHistory* history, QWidget* parent)
     , m_history(history ? history : new CaptureHistory(this))
 {
     setProperty("appWindow", true);
+    const QColor acc = UiStyle::accentColor();
+    const QColor tint = QColor::fromRgbF(acc.redF() * 0.06 + 0.94,
+                                         acc.greenF() * 0.06 + 0.94,
+                                         acc.blueF() * 0.06 + 0.94);
     setStyleSheet(QStringLiteral(
         "HistoryPanel QFrame#historyCard { background: #FFFFFF;"
-        " border: 1px solid #DCE9ED; border-radius: 10px; }"
-        "HistoryPanel QFrame#historyCard:hover { border-color: #8FC7D4; }"
+        " border: 1px solid #E3EAEE; border-radius: 10px; }"
+        "HistoryPanel QFrame#historyCard:hover { border-color: %1; }"
         "HistoryPanel QFrame#historyCard[selected=\"true\"] {"
-        " border: 2px solid #1488A6; background: #F4FAFB; }"
-        "HistoryPanel QLabel#historyThumb { background: #F4FAFB;"
-        " border: 1px solid #E2ECEF; border-radius: 6px; }"
-        "HistoryPanel QScrollArea { background: transparent; border: none; }"));
+        " border: 2px solid %2; background: %3; }"
+        "HistoryPanel QLabel#historyThumb { background: %3;"
+        " border: 1px solid #E3EAEE; border-radius: 6px; }"
+        "HistoryPanel QScrollArea { background: transparent; border: none; }")
+                      .arg(acc.lighter(140).name(), acc.name(), tint.name()));
     setFocusPolicy(Qt::StrongFocus); // Delete 键删选中
 
     auto* root = new QVBoxLayout(this);

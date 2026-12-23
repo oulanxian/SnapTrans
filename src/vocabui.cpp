@@ -42,8 +42,8 @@ namespace {
 // 全局 UiStyle 已覆盖大部分控件，这里只补本模块的卡片与选择题按钮，
 // 使卡片/面板脱离全局样式单独嵌入时也不走样。
 const char* kVocabStyle = R"(
-QWidget#vocabRoot { background: #EDF5F7; }
-QFrame#vocabCard { background: #FFFFFF; border: 1px solid #DCE9ED; border-radius: 10px; }
+QWidget#vocabRoot { background: #F2F6F8; }
+QFrame#vocabCard { background: #FFFFFF; border: 1px solid #E3EAEE; border-radius: 10px; }
 QFrame#vocabCard QLabel { background: transparent; }
 QLabel#vocabWord { font-size: 22px; font-weight: 700; color: #14232B; }
 QLabel#vocabPhonetic { font-size: 13px; color: #6E828C; }
