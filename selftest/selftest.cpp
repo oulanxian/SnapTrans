@@ -21,6 +21,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QFontDatabase>
 #include <QFontInfo>
 #include <QFontMetrics>
 #include <QPainter>
@@ -1162,7 +1163,25 @@ int main(int argc, char* argv[])
         // full canvas width and glyphs were clipped at both edges).
         const QString line1 = QStringLiteral("Hello world!");
         const QString line2 = QStringLiteral("This is SnapTrans selftest.");
-        QFont f(QStringLiteral("Arial"));
+        // The offscreen platform on Windows CI exposes no font database
+        // (QFontInfo family is empty, glyphs render as tofu and OCR finds
+        // nothing). Load a system font file explicitly so the render is
+        // real on every platform; real screenshots never need this.
+        QString family = QStringLiteral("Arial");
+        const QStringList fontPaths = {
+            QStringLiteral("C:/Windows/Fonts/arialbd.ttf"),
+            QStringLiteral("C:/Windows/Fonts/arial.ttf"),
+            QStringLiteral("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
+            QStringLiteral("/System/Library/Fonts/Supplemental/Arial Bold.ttf"),
+        };
+        for (const QString& path : fontPaths) {
+            const int id = QFontDatabase::addApplicationFont(path);
+            if (id >= 0 && !QFontDatabase::applicationFontFamilies(id).isEmpty()) {
+                family = QFontDatabase::applicationFontFamilies(id).first();
+                break;
+            }
+        }
+        QFont f(family);
         f.setBold(true);
         int px = 64;
         for (; px > 16; px -= 4) {
