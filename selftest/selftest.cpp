@@ -49,8 +49,13 @@ int g_failures = 0;
 void check(bool condition, const char* what)
 {
     std::printf("[%s] %s\n", condition ? "PASS" : "FAIL", what);
-    if (!condition)
+    if (!condition) {
         ++g_failures;
+        // GitHub Actions annotation: surfaces the failing check in the
+        // run summary even when job logs are not accessible.
+        std::printf("::error title=selftest FAIL::%s\n", what);
+        std::fflush(stdout);
+    }
 }
 
 // 配置层断言：模板段名、枚举归一化、删键恢复默认、sync 保注释、非法 autoStart 保留
@@ -1161,6 +1166,11 @@ int main(int argc, char* argv[])
     std::printf("OCR ok=%d lang=%s error=%s\n", r.ok,
                 r.lang.toStdString().c_str(), r.error.toStdString().c_str());
     std::printf("OCR text: %s\n", r.joined().toStdString().c_str());
+    std::printf("::notice title=selftest OCR::ok=%d lang=%s error=%s text=%s\n", r.ok,
+                r.lang.toStdString().c_str(), r.error.toStdString().c_str(),
+                r.joined().replace(QLatin1Char('\n'), QLatin1Char(' '))
+                    .toStdString().c_str());
+    std::fflush(stdout);
     check(r.ok, "OCR ok");
     check(r.joined().contains(QStringLiteral("Hello"), Qt::CaseInsensitive)
               || r.joined().contains(QStringLiteral("SnapTrans"), Qt::CaseInsensitive),
