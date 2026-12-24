@@ -16,6 +16,16 @@ include(GNUInstallDirs)
 # lw.PPOCR.C：纯 C 的 PP-OCRv6 推理运行时，源码已 vendor 进 third_party/lwppocr
 # （上游 v1.4.0，MIT），三端统一静态链接，不再依赖 Windows 预编译 DLL。
 set(LWPPOCR_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/lwppocr)
+if(MSVC)
+    # Windows CI selftest: OCR returned ok with zero detected lines while
+    # Linux detected the same image. Disable lwppocr experimental AVX2 /
+    # fixed-point-resize fast paths under MSVC until upstream fixes them;
+    # the portable kernels are slower but correct.
+    set(LW_EXPERIMENTAL_AVX2_FAST_PATH OFF CACHE BOOL "" FORCE)
+    set(LW_AVX2_FMA_CONV3X3_DISPATCH OFF CACHE BOOL "" FORCE)
+    set(LW_EXPERIMENTAL_DET_FIXED_POINT_RESIZE OFF CACHE BOOL "" FORCE)
+    set(LW_EXPERIMENTAL_CLS_FIXED_POINT_RESIZE OFF CACHE BOOL "" FORCE)
+endif()
 set(SNAPTRANS_OCR_MODELS_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/models)
 set(SNAPTRANS_HAS_OCR_RUNTIME ON)
 add_subdirectory(third_party/lwppocr)
