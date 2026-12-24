@@ -6,6 +6,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileDialog>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
@@ -259,22 +260,31 @@ GifRecorderUi::GifRecorderUi(const QRect& selGlobal, QScreen* screen, QWidget* p
     dot->setFixedSize(10, 10);
     dot->setStyleSheet(QStringLiteral("background:#E5484D; border-radius:5px;"));
     m_timeLabel = new QLabel(QStringLiteral("00:00"), m_ctrl);
-    m_timeLabel->setStyleSheet(QStringLiteral("color:#FFFFFF; font-family:Consolas;"));
+    m_timeLabel->setStyleSheet(QStringLiteral("color:#2A2F36; background:transparent; font-family:'SF Mono',Consolas,monospace; font-size:13px; font-weight:600;"));
     m_stopBtn = new QPushButton(QStringLiteral("停止并保存"), m_ctrl);
+    m_stopBtn->setObjectName(QStringLiteral("gifStop"));
     m_cancelBtn = new QPushButton(QStringLiteral("取消"), m_ctrl);
+    m_cancelBtn->setObjectName(QStringLiteral("gifCancel"));
     m_stopBtn->setCursor(Qt::PointingHandCursor);
     m_cancelBtn->setCursor(Qt::PointingHandCursor);
     lay->addWidget(dot);
     lay->addWidget(m_timeLabel);
     lay->addWidget(m_stopBtn);
     lay->addWidget(m_cancelBtn);
+    // B 白卡控制条：发丝线圆角 14、墨字计时、停止蓝钮、取消浅灰钮
+    m_ctrl->setObjectName(QStringLiteral("gifCtrl"));
+    m_ctrl->setAttribute(Qt::WA_TranslucentBackground); // 圆角外透明
+    m_ctrl->setAttribute(Qt::WA_StyledBackground); // QSS 白卡背景/圆角生效
     m_ctrl->setStyleSheet(QStringLiteral(
-        "QWidget { background:#20242E; border:1px solid #39404F; border-radius:10px; }"
-        "QPushButton { background:#2E9FC9; color:#FFFFFF; border:none; border-radius:6px;"
-        "  padding:4px 12px; }"
-        "QPushButton:hover { background:#3BAFD6; }"
-        "QPushButton:last-of-type { background:transparent; color:#AEB9C6;"
-        "  border:1px solid #4A5262; }"));
+        "#gifCtrl { background:#FFFFFF; border:1px solid #E6E9EF; border-radius:14px; }"
+        "#gifCtrl QPushButton { background:#F1F3F6; color:#2A2F36; border:none;"
+        "  border-radius:9px; padding:5px 12px; font-weight:600; }"
+        "#gifCtrl QPushButton:hover { background:#E8ECF1; }"
+        "#gifCtrl QPushButton:pressed { background:#DEE4EC; }"
+        "#gifCtrl QPushButton#gifStop { background:#2F7CF6; color:#FFFFFF; }"
+        "#gifCtrl QPushButton#gifStop:hover { background:#4A8DF7; }"
+        "#gifCtrl QPushButton#gifStop:pressed { background:#1F6BE0; }"
+        "#gifCtrl QPushButton#gifCancel:hover { background:#FDECEC; color:#D64545; }"));
 
     // 控制条可拖动（按住空白处）
     m_ctrl->installEventFilter(this);

@@ -1,5 +1,6 @@
 #pragma once
 #include <QImage>
+#include <QElapsedTimer>
 #include <QObject>
 #include <QPointer>
 #include <QRect>

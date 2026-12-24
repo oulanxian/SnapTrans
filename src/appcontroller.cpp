@@ -41,6 +41,8 @@
 #include <QScrollArea>
 #include <QVBoxLayout>
 #include <QMenu>
+#include <QMetaMethod>
+#include <QMetaObject>
 #include <QRegularExpression>
 #include <QMouseEvent>
 #include <QMimeData>
@@ -166,6 +168,12 @@ void AppController::start()
     connect(m_sprite, &DesktopSprite::textWindowRequested, this, &AppController::textTranslateRequested);
     connect(m_sprite, &DesktopSprite::settingsRequested, this, &AppController::openSettings);
     connect(m_sprite, &DesktopSprite::hideRequested, this, [this] { setSpriteEnabled(false); });
+    // 精灵气泡「打开面板」：气泡侧预留信号 bubblePanelRequested(QImage,bool)
+    // （thenTranslate 同 recognizeImageInBubble），有则接到原结果面板；
+    // 信号尚不存在时 connect 返回 false、无副作用，面板仍是气泡不可用回退。
+    if (m_sprite->metaObject()->indexOfSignal("bubblePanelRequested(QImage,bool)") >= 0)
+        connect(m_sprite, SIGNAL(bubblePanelRequested(QImage,bool)),
+                this, SLOT(openResultPanel(QImage,bool)));
     connect(m_sprite, &DesktopSprite::quitRequested, this, &AppController::quitApp);
     // 快捷动作轮盘：capture/ocr/translate/settings 接现有入口；
     // history 先发 historyRequested 占位信号由集成方接历史窗口，
@@ -183,6 +191,21 @@ void AppController::start()
                 else if (action == QLatin1String("history")) {
                     emit historyRequested();
                     openHistory();
+                } else if (action == QLatin1String("ocr-shot")) {
+                    // 小窗「截图识别」：框选松手直接 OCR 进气泡，不再点工具栏；
+                    // 明确的识别意图优先于静默截图设置，延时设置仍生效。
+                    beginCapture(false, QStringLiteral("ocr"));
+                } else if (action == QLatin1String("translate-shot")) {
+                    beginCapture(false, QStringLiteral("translate"));
+                } else if (action == QLatin1String("dropper")) {
+                    colorPickRequested(); // 取色有独立全屏取色层
+                } else if (action == QLatin1String("ratio")
+                           || action == QLatin1String("print")
+                           || action == QLatin1String("longcapture")
+                           || action == QLatin1String("gif")
+                           || action == QLatin1String("qr")) {
+                    // 外环其余五项：先框选，选区成立后自动执行
+                    startSnipOverlay(action);
                 }
             });
 
@@ -190,27 +213,28 @@ void AppController::start()
     m_tray->setToolTip(QStringLiteral("SnapTrans · 截图 / OCR / 翻译"));
 
     auto* menu = new QMenu;
-    m_snipAction = menu->addAction(UiStyle::lineIcon(QStringLiteral("camera")), QString(),
+    UiStyle::styleMenu(menu, false); // B 托盘白卡菜单、选中浅蓝、图标墨色
+    m_snipAction = menu->addAction(UiStyle::lineIcon(QStringLiteral("camera"), QColor(0x2A, 0x2F, 0x36)), QString(),
                                    this, &AppController::snipRequested);
-    menu->addAction(UiStyle::lineIcon(QStringLiteral("save")),
+    menu->addAction(UiStyle::lineIcon(QStringLiteral("save"), QColor(0x2A, 0x2F, 0x36)),
                     QStringLiteral("静默截图（全屏存文件）"),
                     this, &AppController::silentCaptureRequested);
-    m_textAction = menu->addAction(UiStyle::lineIcon(QStringLiteral("text")), QString(),
+    m_textAction = menu->addAction(UiStyle::lineIcon(QStringLiteral("text"), QColor(0x2A, 0x2F, 0x36)), QString(),
                                    this, &AppController::textTranslateRequested);
-    m_ocrAction = menu->addAction(UiStyle::lineIcon(QStringLiteral("scan")), QString(),
+    m_ocrAction = menu->addAction(UiStyle::lineIcon(QStringLiteral("scan"), QColor(0x2A, 0x2F, 0x36)), QString(),
                                   this, &AppController::ocrClipboardRequested);
-    m_pinAction = menu->addAction(UiStyle::lineIcon(QStringLiteral("pin")), QString(),
+    m_pinAction = menu->addAction(UiStyle::lineIcon(QStringLiteral("pin"), QColor(0x2A, 0x2F, 0x36)), QString(),
                                   this, &AppController::pinClipboardRequested);
     updateTrayHotkeyLabels(failed);
     menu->addSeparator();
-    menu->addAction(UiStyle::lineIcon(QStringLiteral("history")),
+    menu->addAction(UiStyle::lineIcon(QStringLiteral("history"), QColor(0x2A, 0x2F, 0x36)),
                     QStringLiteral("截图历史"), this, &AppController::openHistory);
-    m_vocabAction = menu->addAction(UiStyle::lineIcon(QStringLiteral("book")),
+    m_vocabAction = menu->addAction(UiStyle::lineIcon(QStringLiteral("book"), QColor(0x2A, 0x2F, 0x36)),
                                     QString(), this, [this] { openVocab(false); });
     updateVocabTrayLabel();
-    menu->addAction(UiStyle::lineIcon(QStringLiteral("dropper")),
+    menu->addAction(UiStyle::lineIcon(QStringLiteral("dropper"), QColor(0x2A, 0x2F, 0x36)),
                     QStringLiteral("取色"), this, &AppController::colorPickRequested);
-    m_syncAction = menu->addAction(UiStyle::lineIcon(QStringLiteral("sync")),
+    m_syncAction = menu->addAction(UiStyle::lineIcon(QStringLiteral("sync"), QColor(0x2A, 0x2F, 0x36)),
                                    QStringLiteral("立即同步（WebDAV）"), this,
                                    &AppController::syncNowRequested);
     menu->addSeparator();
@@ -225,12 +249,12 @@ void AppController::start()
             m_sprite->openPanel();
     });
     menu->addSeparator();
-    menu->addAction(UiStyle::lineIcon(QStringLiteral("settings")),
+    menu->addAction(UiStyle::lineIcon(QStringLiteral("settings"), QColor(0x2A, 0x2F, 0x36)),
                     QStringLiteral("设置…"), this, &AppController::openSettings);
-    menu->addAction(UiStyle::lineIcon(QStringLiteral("folder")),
+    menu->addAction(UiStyle::lineIcon(QStringLiteral("folder"), QColor(0x2A, 0x2F, 0x36)),
                     QStringLiteral("打开保存目录"), this, &AppController::openSaveDir);
     menu->addAction(QStringLiteral("编辑配置 config.ini"), this, &AppController::editConfig);
-    menu->addAction(UiStyle::lineIcon(QStringLiteral("refresh")),
+    menu->addAction(UiStyle::lineIcon(QStringLiteral("refresh"), QColor(0x2A, 0x2F, 0x36)),
                     QStringLiteral("重载配置"), this, &AppController::reloadSettings);
     menu->addSeparator();
     menu->addAction(QStringLiteral("隐藏全部贴图"), this, [] { PinWindow::hideAll(); });
@@ -238,7 +262,7 @@ void AppController::start()
     menu->addAction(QStringLiteral("取消所有贴图穿透"), this, &AppController::disablePenetration);
     menu->addAction(QStringLiteral("关闭所有贴图"), this, &AppController::closeAllPins);
     menu->addSeparator();
-    menu->addAction(UiStyle::lineIcon(QStringLiteral("power")),
+    menu->addAction(UiStyle::lineIcon(QStringLiteral("power"), QColor(0x2A, 0x2F, 0x36)),
                     QStringLiteral("退出"), this, &AppController::quitApp);
     m_tray->setContextMenu(menu);
 
@@ -289,20 +313,20 @@ void AppController::silentCaptureRequested()
     beginCapture(true);
 }
 
-void AppController::beginCapture(bool silent)
+void AppController::beginCapture(bool silent, const QString& pendingAction)
 {
     if (m_overlay || m_countdown)
         return; // 已有截图/倒计时进行中
     if (m_settings.captureDelaySec > 0)
-        startCountdown(silent);
+        startCountdown(silent, pendingAction);
     else if (silent)
         silentCaptureNow();
     else
-        startSnipOverlay();
+        startSnipOverlay(pendingAction);
 }
 
-// 延时截图倒计时浮层：屏幕中央蓝青药丸显示剩余秒数，Esc 或点击浮层取消。
-void AppController::startCountdown(bool silent)
+// 延时截图倒计时浮层：屏幕中央 B 白胶囊显示剩余秒数，Esc 或点击浮层取消。
+void AppController::startCountdown(bool silent, const QString& pendingAction)
 {
     QScreen* screen = QGuiApplication::screenAt(QCursor::pos());
     if (!screen)
@@ -310,6 +334,7 @@ void AppController::startCountdown(bool silent)
     if (!screen)
         return;
     m_countdownSilent = silent;
+    m_countdownPending = pendingAction;
     m_countdownLeft = m_settings.captureDelaySec;
 
     auto* w = new QWidget(nullptr, Qt::Tool | Qt::FramelessWindowHint
@@ -321,9 +346,8 @@ void AppController::startCountdown(bool silent)
     m_countdownLabel->setGeometry(0, 0, 300, 92);
     m_countdownLabel->setAlignment(Qt::AlignCenter);
     m_countdownLabel->setStyleSheet(QStringLiteral(
-        "QLabel { background: qlineargradient(x1:0, y1:0, x2:1, y2:1,"
-        "  stop:0 #2E9FC9, stop:1 #3EC6D8); color:#FFFFFF; border-radius:46px;"
-        "  font-size:20px; font-weight:600; }"));
+        "QLabel { background:#FFFFFF; color:#2A2F36; border:1px solid #E6E9EF;"
+        "  border-radius:46px; font-size:19px; font-weight:600; }"));
     const QRect avail = screen->availableGeometry();
     w->move(avail.center() - QPoint(w->width() / 2, w->height() / 2));
     w->installEventFilter(this);
@@ -335,6 +359,8 @@ void AppController::startCountdown(bool silent)
                 QStringLiteral("%1 秒后%2\nEsc 取消")
                     .arg(m_countdownLeft)
                     .arg(m_countdownSilent ? QStringLiteral("静默截图")
+                                           : m_countdownPending == QLatin1String("ocr") ? QStringLiteral("截图识别")
+                                           : m_countdownPending == QLatin1String("translate") ? QStringLiteral("截图翻译")
                                            : QStringLiteral("截图")));
     };
     updateLabel();
@@ -354,6 +380,8 @@ void AppController::startCountdown(bool silent)
                     QStringLiteral("%1 秒后%2\nEsc 取消")
                         .arg(m_countdownLeft)
                         .arg(m_countdownSilent ? QStringLiteral("静默截图")
+                                           : m_countdownPending == QLatin1String("ocr") ? QStringLiteral("截图识别")
+                                           : m_countdownPending == QLatin1String("translate") ? QStringLiteral("截图翻译")
                                                : QStringLiteral("截图")));
             }
         });
@@ -363,6 +391,7 @@ void AppController::startCountdown(bool silent)
 
 void AppController::cancelCountdown()
 {
+    m_countdownPending.clear();
     if (m_countdownTimer)
         m_countdownTimer->stop();
     if (m_countdown) {
@@ -379,6 +408,8 @@ void AppController::cancelCountdown()
 void AppController::finishCountdown()
 {
     const bool silent = m_countdownSilent;
+    const QString pending = m_countdownPending;
+    m_countdownPending.clear();
     if (m_countdownTimer)
         m_countdownTimer->stop();
     if (m_countdown) {
@@ -388,11 +419,11 @@ void AppController::finishCountdown()
         m_countdownLabel = nullptr;
     }
     // 等浮层真正从屏幕消失再触发（静默全屏尤其不能带浮层）
-    QTimer::singleShot(80, this, [this, silent] {
+    QTimer::singleShot(80, this, [this, silent, pending] {
         if (silent)
             silentCaptureNow();
         else
-            startSnipOverlay();
+            startSnipOverlay(pending);
     });
 }
 
@@ -455,10 +486,51 @@ void AppController::onCaptureCompleted(const QImage& image, const QImage& ocrIma
     applyCaptureActionsImpl(image, ocrImage, at, source);
 }
 
-void AppController::handleOcrImage(const QImage& image, const QPoint& at)
+bool AppController::trySpriteBubble(const QImage& image, bool thenTranslate)
 {
-    if (m_sprite && m_settings.desktopSprite) {
-        m_sprite->recognizeImage(image, false);
+    if (!m_sprite || !m_settings.desktopSprite || image.isNull())
+        return false;
+    // 截图期间精灵可能被临时隐藏（hideWindowsOnCapture），且 ocrRequested
+    // 在 overlay finished（恢复精灵）之前发出：先把精灵显回来，气泡才有锚点。
+    m_sprite->showSprite();
+    // 约定接口（精灵侧实现，须 Q_INVOKABLE 或 slot）：
+    //   bool recognizeImageInBubble(const QImage& image, bool thenTranslate)
+    // 接单后在气泡里出识别中/OCR/译文并返回 true；气泡不可用返回 false
+    // 且不得已启动识别（否则回退面板会重复 OCR）。动态探测而非直调：
+    // 接口未落地时编译不受影响、运行时自动回退结果面板；兼容 void 返回
+    // （存在即视为接单）与备选命名 showBubbleImage。
+    const QMetaObject* mo = m_sprite->metaObject();
+    for (const char* name : {"recognizeImageInBubble", "showBubbleImage"}) {
+        const QByteArray sig = QByteArray(name) + "(QImage,bool)";
+        const int idx = mo->indexOfMethod(sig.constData());
+        if (idx < 0)
+            continue;
+        const QMetaMethod method = mo->method(idx);
+        if (method.returnType() == QMetaType::Bool) {
+            bool accepted = false;
+            if (QMetaObject::invokeMethod(m_sprite, name, Qt::DirectConnection,
+                                          Q_RETURN_ARG(bool, accepted),
+                                          Q_ARG(QImage, image),
+                                          Q_ARG(bool, thenTranslate)))
+                return accepted;
+            return false;
+        }
+        return QMetaObject::invokeMethod(m_sprite, name, Qt::DirectConnection,
+                                         Q_ARG(QImage, image),
+                                         Q_ARG(bool, thenTranslate));
+    }
+    return false; // 气泡接口尚不存在
+}
+
+void AppController::openResultPanelAt(const QImage& image, bool thenTranslate,
+                                     const QPoint& at)
+{
+    // 原结果面板保留：气泡不可用回退 + 气泡内「打开面板」入口共用
+    if (thenTranslate) {
+        auto* panel = new TranslateResultPanel(image, &m_settings, at);
+        panel->setVocabStore(m_vocab);
+        panel->show();
+        panel->raise();
     } else {
         auto* panel = new OcrResultPanel(image, at);
         panel->setVocabStore(m_vocab, &m_settings);
@@ -467,16 +539,22 @@ void AppController::handleOcrImage(const QImage& image, const QPoint& at)
     }
 }
 
+void AppController::openResultPanel(const QImage& image, bool thenTranslate)
+{
+    openResultPanelAt(image, thenTranslate, QCursor::pos());
+}
+
+void AppController::handleOcrImage(const QImage& image, const QPoint& at)
+{
+    // 工具栏 OCR（及贴图/历史/动作链同入口）：优先精灵气泡，不可用回退面板
+    if (!trySpriteBubble(image, false))
+        openResultPanelAt(image, false, at);
+}
+
 void AppController::handleTranslateImage(const QImage& image, const QPoint& at)
 {
-    if (m_sprite && m_settings.desktopSprite) {
-        m_sprite->recognizeImage(image, true);
-    } else {
-        auto* panel = new TranslateResultPanel(image, &m_settings, at);
-        panel->setVocabStore(m_vocab);
-        panel->show();
-        panel->raise();
-    }
+    if (!trySpriteBubble(image, true))
+        openResultPanelAt(image, true, at);
 }
 
 PinWindow* AppController::pinAndWire(const QImage& image, const QPoint& at)
@@ -571,7 +649,7 @@ void AppController::silentCaptureNow()
     });
 }
 
-void AppController::startSnipOverlay()
+void AppController::startSnipOverlay(const QString& pendingAction)
 {
     if (m_overlay)
         return; // 已有截图进行中
@@ -588,6 +666,8 @@ void AppController::startSnipOverlay()
         PinWindow::setAllVisible(false);
     }
     m_overlay = new CaptureOverlay(screen, &m_settings);
+    if (!pendingAction.isEmpty())
+        m_overlay->setPendingAction(pendingAction);
     connect(m_overlay, &CaptureOverlay::finished, this, [this, hideOwn] {
         m_overlay = nullptr; // 对象在 finish() 中已 deleteLater
         if (hideOwn) {

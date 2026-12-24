@@ -32,21 +32,18 @@
 
 namespace {
 constexpr char kPreviewEmpty[] = "把图片拖到这里\n或点击「粘贴图片 / 打开图片」";
+// B 浅色：预览空态 #F6F7F9 底 + 发丝虚线；拖入高亮浅蓝底 + 强调蓝虚线
 QString previewEmptyStyle()
 {
     return QStringLiteral(
-        "QLabel{background:#F7F9FC;border:1px dashed #CFD8E6;border-radius:8px;color:#8A94A6;}");
+        "QLabel{background:#F6F7F9;border:1px dashed #D3D9E4;"
+        "border-radius:14px;color:#8A93A3;}");
 }
 QString previewDragStyle()
 {
-    // 拖入图片的落点高亮跟随全局强调色
-    const QColor acc = UiStyle::accentColor();
-    const QColor tint = QColor::fromRgbF(acc.redF() * 0.10 + 0.90,
-                                         acc.greenF() * 0.10 + 0.90,
-                                         acc.blueF() * 0.10 + 0.90);
     return QStringLiteral(
-               "QLabel{background:%1;border:2px dashed %2;border-radius:8px;color:%3;}")
-        .arg(tint.name(), acc.name(), acc.darker(135).name());
+        "QLabel{background:#E8F1FE;border:2px dashed #2F7CF6;"
+        "border-radius:14px;color:#1F66D6;}");
 }
 constexpr int kPreviewMaxSide = 1600; // 预览降采样上限
 
@@ -65,12 +62,12 @@ OcrToolWindow::OcrToolWindow(QWidget* parent)
 {
     setProperty("appWindow", true);
     setWindowTitle(QStringLiteral("SnapTrans · OCR 文字提取"));
-    resize(1000, 650);
-    setMinimumSize(760, 500);
+    resize(1120, 740); // 预览与识别文本区加大：窗口同步放大
+    setMinimumSize(820, 560);
     if (QScreen* sc = QGuiApplication::primaryScreen()) { // 小屏钳制
         const QRect avail = sc->availableGeometry();
-        setMinimumSize(qMin(760, avail.width()), qMin(500, avail.height()));
-        resize(qMin(1000, avail.width()), qMin(650, avail.height()));
+        setMinimumSize(qMin(820, avail.width()), qMin(560, avail.height()));
+        resize(qMin(1120, avail.width()), qMin(740, avail.height()));
     }
     setAcceptDrops(true);
 
@@ -86,13 +83,13 @@ OcrToolWindow::OcrToolWindow(QWidget* parent)
     content->setObjectName(QStringLiteral("windowContent"));
     shell->body()->addWidget(content);
     auto* root = new QVBoxLayout(content);
-    root->setContentsMargins(18, 8, 18, 14);
-    root->setSpacing(10);
+    root->setContentsMargins(16, 8, 16, 16);
+    root->setSpacing(12);
 
     // ---------------- 工具栏 ----------------
     auto* barCard = UiStyle::card(content);
     auto* bar = new QHBoxLayout(barCard);
-    bar->setContentsMargins(10, 8, 10, 8);
+    bar->setContentsMargins(16, 8, 16, 8);
     bar->setSpacing(8);
 
     m_pasteBtn = UiStyle::primaryButton(QStringLiteral("粘贴图片  Ctrl+V"), barCard);
@@ -112,6 +109,21 @@ OcrToolWindow::OcrToolWindow(QWidget* parent)
     m_clearBtn = UiStyle::ghostButton(QStringLiteral("清空"), barCard);
     m_clearBtn->setToolTip(QStringLiteral("清空当前图片和识别结果"));
 
+    m_pasteBtn->setIcon(UiStyle::lineIcon(QStringLiteral("clipboard"),
+                                          Qt::white, 20));
+    m_openBtn->setIcon(UiStyle::lineIcon(QStringLiteral("folder"),
+                                         QColor(0x3D, 0x44, 0x52), 20));
+    m_reOcrBtn->setIcon(UiStyle::lineIcon(QStringLiteral("refresh"),
+                                          QColor(0x3D, 0x44, 0x52), 20));
+    m_copyBtn->setIcon(UiStyle::lineIcon(QStringLiteral("copy"),
+                                         QColor(0x3D, 0x44, 0x52), 20));
+    m_exportBtn->setIcon(UiStyle::lineIcon(QStringLiteral("download"),
+                                           QColor(0x3D, 0x44, 0x52), 20));
+    for (QPushButton* b : {m_pasteBtn, m_openBtn, m_reOcrBtn, m_copyBtn,
+                           m_exportBtn, m_clearBtn}) {
+        b->setIconSize(QSize(16, 16));
+        b->setMinimumHeight(40);
+    }
     bar->addWidget(m_pasteBtn);
     bar->addWidget(m_openBtn);
     bar->addWidget(m_reOcrBtn);
@@ -124,11 +136,11 @@ OcrToolWindow::OcrToolWindow(QWidget* parent)
     // ---------------- 预览 + 结果 ----------------
     auto* split = new QSplitter(Qt::Horizontal, content);
     split->setChildrenCollapsible(false);
-    split->setHandleWidth(10);
+    split->setHandleWidth(12);
 
     auto* previewCard = UiStyle::card(split);
     auto* pl = new QVBoxLayout(previewCard);
-    pl->setContentsMargins(12, 10, 12, 12);
+    pl->setContentsMargins(16, 12, 16, 16);
     pl->setSpacing(8);
     auto* ph = new QHBoxLayout;
     ph->setSpacing(8);
@@ -140,8 +152,8 @@ OcrToolWindow::OcrToolWindow(QWidget* parent)
 
     m_preview = new QLabel(previewCard);
     m_preview->setAlignment(Qt::AlignCenter);
-    m_preview->setMinimumWidth(260);
-    m_preview->setMinimumHeight(200);
+    m_preview->setMinimumWidth(320);
+    m_preview->setMinimumHeight(280);
     m_preview->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
     m_preview->setStyleSheet(previewEmptyStyle());
     m_preview->setText(QString::fromUtf8(kPreviewEmpty));
@@ -149,7 +161,7 @@ OcrToolWindow::OcrToolWindow(QWidget* parent)
 
     auto* textCard = UiStyle::card(split);
     auto* tl = new QVBoxLayout(textCard);
-    tl->setContentsMargins(12, 10, 12, 12);
+    tl->setContentsMargins(16, 12, 16, 16);
     tl->setSpacing(8);
     auto* th = new QHBoxLayout;
     th->setSpacing(8);
@@ -171,12 +183,12 @@ OcrToolWindow::OcrToolWindow(QWidget* parent)
     split->addWidget(textCard);
     split->setStretchFactor(0, 2);
     split->setStretchFactor(1, 3);
-    split->setSizes({380, 560});
+    split->setSizes({460, 620}); // 预览/文本区加宽
     root->addWidget(split, 1);
 
     // ---------------- 底部状态行 ----------------
     auto* foot = new QHBoxLayout;
-    foot->setSpacing(10);
+    foot->setSpacing(8);
     m_status = new QLabel(content);
     m_status->setWordWrap(true);
     m_status->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -344,7 +356,7 @@ void OcrToolWindow::startOcr(bool force)
         }
         const QString text = r.joined();
         m_text->setPlainText(text);
-        UiStyle::fadeInWidget(m_text, 190); // 识别结果出现轻淡入
+        UiStyle::fadeInWidget(m_text, 180); // 识别结果出现轻淡入
         const QString tip = OcrEngine::accuracyTip();
         if (r.lines.isEmpty()) {
             setStatus(QStringLiteral("没有识别到文字（语言：%1）。可尝试「重新识别」或换一张更清晰的图片。%2")

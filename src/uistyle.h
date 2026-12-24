@@ -18,13 +18,17 @@ class QVBoxLayout;
 class QWidget;
 
 // 全局界面风格与通用控件工厂：统一所有窗口的配色、圆角、间距与状态提示。
-// 配色：浅蓝青氛围底 + 素净白卡片，强调色可在 teal / indigo / violet / green /
-// graphite 五套预设间切换（setAccent，运行时生效并重建 QSS 与调色板）。
+// 配色（B 浅色现代扁平）：底 #F6F7F9、白卡发丝线 #E6E8EC、90% 中性 + 一强调色
+// （默认蓝 #2F7CF6，选中浅蓝胶囊 #EAF2FE 蓝字蓝图标）；强调色可在
+// teal（蓝色，键名兼容旧配置）/ indigo / violet / green / graphite 五套预设间
+// 切换（setAccent，运行时生效并重建 QSS 与调色板，浅底/深字随预设派生）。
+// 圆角 输入 8 / 卡片 14 / 弹窗 20；间距 4/8/12/16/24；字号 11/13/14/17/22；
+// 输入/输出框不压矮（单行约 38px、多行最小 72px）。
 namespace UiStyle {
 
-// 在 main() 中调用一次：Fusion 风格 + 浅蓝青调色板 + 全局 QSS。
+// 在 main() 中调用一次：Fusion 风格 + B 浅色调色板 + 全局 QSS。
 // 同时安装下拉抛光过滤器：全应用所有 QComboBox / QMenu 在首次显示时
-// 自动套用统一的圆角卡片式下拉（行高 36、选中蓝青底+对勾、细滚动条），
+// 自动套用统一的圆角卡片式下拉（行高 34、选中浅蓝底蓝字+对勾、细滚动条），
 // 各窗口无需逐个调用；深色场景（截图工具栏）用 styleMenu(menu, true) 显式指定。
 void apply(QApplication& app);
 
@@ -33,7 +37,7 @@ void apply(QApplication& app);
 void setAccent(QApplication& app, const QString& name);
 // 当前强调色名称
 QString accentName();
-// 当前强调色（默认蓝青 #1488A6）：自绘控件（选区手柄、放大镜、徽标等）与
+// 当前强调色（默认蓝 #2F7CF6）：自绘控件（选区手柄、放大镜、徽标等）与
 // 内联样式取同一套强调色，保证主题切换后全界面色彩一致。
 QColor accentColor();
 
@@ -41,7 +45,7 @@ QColor accentColor();
 // 仅在需要提前定制（如预览 harness）时显式调用，重复调用无副作用。
 void styleComboBox(QComboBox* combo);
 
-// 给菜单套统一弹出层样式：dark=false 白底浅蓝青（与设置区一致），
+// 给菜单套统一弹出层样式：dark=false 白底（选中浅蓝底蓝字，与设置区一致），
 // dark=true 深底（截图工具栏）。含圆角、行高、选中对勾、阴影与半透明底。
 void styleMenu(QMenu* menu, bool dark = false);
 
@@ -50,11 +54,11 @@ void styleMenu(QMenu* menu, bool dark = false);
 // 全部缺失时回退到代码绘制的多尺寸图标。
 QIcon appIcon();
 
-// 统一线性图标工厂（供各窗口用）：1.8px 圆头描边、24 视图框、
-// 无彩色背景，颜色默认取强调蓝青。name 取值：
+// 统一线性图标工厂（供各窗口用）：2.0px 圆头描边、24 视图框、
+// 无彩色背景，颜色默认取中性深灰。name 取值：
 //   camera（截图） text（文字翻译） scan（OCR 提取） pin（贴图）
-//   settings（齿轮） folder（打开目录） refresh（重载） close（关闭）
-//   check（确认） copy（复制） save（保存） translate（地球/翻译）
+//   settings（滑杆） folder（打开目录） refresh（重载） close（关闭）
+//   check（确认） copy（复制） save/download（保存/导出） translate（双语言方块）
 //   image（图片） clipboard（剪贴板） eye / eye-off（显示/隐藏密钥）
 //   plus / minus chevron-down chevron-up trash（清空/删除）
 //   power（退出） shield（管理员） backup（备份/历史）
@@ -78,7 +82,7 @@ public:
 private:
     QGridLayout* m_grid = nullptr;
     int m_row = 0;
-    int m_labelWidth = 92;
+    int m_labelWidth = 124; // 容纳「OCR 提取剪贴板图片」等长标签不截断
 };
 
 // 无边框圆角窗口外壳：给宿主窗口装自定义标题栏（品牌标 + 标题/副标题 +

@@ -36,7 +36,9 @@
 #include <QPen>
 #include <QScreen>
 #include <QStyle>
+#include <QPropertyAnimation>
 #include <QPushButton>
+#include <QTimer>
 #include <QToolButton>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -51,27 +53,22 @@
 #endif
 
 #include <cmath>
+#include <initializer_list>
+#include <utility>
 
 namespace {
-// 叠加层强调色：与全局主题同步（选区边框、缩放手柄、选中标注框）
+// B 浅色现代扁平：选区边框/手柄/图标点缀统一蓝 #2F7CF6
+// （与 OCR 胶囊、选中浅蓝胶囊同色系，不随旧强调色主题漂移）
 QColor overlayAccent()
 {
-    return UiStyle::accentColor();
+    return QColor(0x2F, 0x7C, 0xF6);
 }
 
 QColor iconAccent()
 {
-    return UiStyle::accentColor().lighter(135);
+    return QColor(0x2F, 0x7C, 0xF6);
 }
 
-// 颜色混合：t=0 取 a，t=1 取 b（工具栏深底配色按强调色派生）
-QColor blendColor(const QColor& a, const QColor& b, qreal t)
-{
-    t = qBound(0.0, t, 1.0);
-    return QColor::fromRgbF(a.redF() + (b.redF() - a.redF()) * t,
-                            a.greenF() + (b.greenF() - a.greenF()) * t,
-                            a.blueF() + (b.blueF() - a.blueF()) * t);
-}
 
 // 手柄方位索引：0 左上 1 顶中 2 右上 3 右中 4 右下 5 底中 6 左下 7 左中
 QList<QPoint> handlePoints(const QRect& r)
@@ -169,443 +166,273 @@ void paintArrowHead(QPainter& p, const QPointF& tip, const QPointF& dir, qreal s
 }
 
 // ---- 工具栏图标整套重设计（2026-12-22 用户审计后） ----
-// 设计语言：24×24 网格、1.8px 线宽、圆角端点/拐角、单色线条（ink）
-// + 至多一处蓝青点缀；深色底浅色线，选中蓝青底上仍清晰。
+// 设计语言：24×24 网格、2.0px 线宽、圆角端点/拐角、单色线条（ink）
+// + 至多一处蓝点缀；白胶囊墨色线，选中浅蓝胶囊上改蓝线。
 // 语义优先：贴图=图钉、OCR=扫描框+文字行、翻译=A/文双气泡、
 // 马赛克=像素格、荧光笔=记号笔+色带。多档分辨率输出保证 22px 不糊。
 enum IconId {
     IcSelect, IcRect, IcEllipse, IcLine, IcArrow, IcArrowBoth, IcPen, IcHighlight,
     IcMosaic, IcText, IcCopy, IcSave, IcPin, IcOcr, IcTranslate, IcClose, IcUndo, IcRedo,
     IcLongCapture, IcQr, IcDropper, IcNumber, IcEraser, IcRatio, IcPrint, IcRecord,
+    IcSprite,
 };
 
-const QColor kIconInk(233, 236, 245);
-const QColor kIconFeature(150, 212, 242);
-// 点缀色取全局强调色亮色变体（见 iconAccent()）：蓝青主题下接近原亮青色
+const QColor kIconInk(0x2A, 0x2F, 0x36); // B 图标墨色
+// 点缀色见 iconAccent()：B 蓝 #2F7CF6
 
-// 在 24×24 坐标系内绘制单个图标；ink 为主线条色
+// 在 24×24 坐标系内绘制单个图标；ink 为主线条色。
+// 2026-12-24 图标定版：24 网格 / 2.0 线宽 / 圆角端点，字形撑满格子；
+// 取色=放大镜+色点、长截图=拉伸选区框、贴图=双卡错叠+图钉、
+// 翻译=双语言方块（用户 2323 选定），其余按定版陈列逐枚对应。
 void paintToolIcon(QPainter& p, IconId id, const QColor& ink)
 {
-    QPen pen(ink, 1.8);
-    pen.setCapStyle(Qt::RoundCap);
-    pen.setJoinStyle(Qt::RoundJoin);
-    p.setPen(pen);
+    // 白图标（OCR/翻译胶囊）点缀同步白，否则蓝点在蓝/绿底上发脏
+    const QColor accent = (ink == QColor(Qt::white)) ? ink : iconAccent();
+    auto penFor = [](const QColor& c, qreal w) {
+        QPen pen(c, w, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+        return pen;
+    };
+    p.setPen(penFor(ink, 2.0));
     p.setBrush(Qt::NoBrush);
-    // 点缀色：主色已是浅蓝（OCR/翻译）时改用白色，避免同色糊成一片
-    const QColor accent = (ink == kIconFeature) ? QColor(255, 255, 255) : iconAccent();
-    auto dot = [&](const QPointF& c, qreal r, const QColor& col) {
+    auto line = [&](std::initializer_list<QPointF> pts, const QColor& c = QColor(), qreal w = 2.0) {
         p.save();
-        p.setPen(Qt::NoPen);
-        p.setBrush(col);
-        p.drawEllipse(c, r, r);
+        p.setPen(penFor(c.isValid() ? c : ink, w));
+        p.setBrush(Qt::NoBrush);
+        QPainterPath path;
+        bool first = true;
+        for (const QPointF& pt : pts) {
+            if (first) { path.moveTo(pt); first = false; }
+            else path.lineTo(pt);
+        }
+        p.drawPath(path);
         p.restore();
     };
-    auto accentLine = [&](const QPointF& a, const QPointF& b, qreal w) {
+    auto poly = [&](std::initializer_list<QPointF> pts, bool fill = false, const QColor& c = QColor()) {
         p.save();
-        QPen ap(accent, w);
-        ap.setCapStyle(Qt::RoundCap);
-        p.setPen(ap);
-        p.drawLine(a, b);
+        QPainterPath path;
+        bool first = true;
+        for (const QPointF& pt : pts) {
+            if (first) { path.moveTo(pt); first = false; }
+            else path.lineTo(pt);
+        }
+        path.closeSubpath();
+        if (fill) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(c.isValid() ? c : ink);
+            p.drawPath(path);
+        } else {
+            p.setPen(penFor(c.isValid() ? c : ink, 2.0));
+            p.setBrush(Qt::NoBrush);
+            p.drawPath(path);
+        }
         p.restore();
+    };
+    auto rrect = [&](const QRectF& r, qreal rad, bool fill = false, const QColor& c = QColor()) {
+        p.save();
+        if (fill) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(c.isValid() ? c : ink);
+        } else {
+            p.setPen(penFor(c.isValid() ? c : ink, 2.0));
+            p.setBrush(Qt::NoBrush);
+        }
+        p.drawRoundedRect(r, rad, rad);
+        p.restore();
+    };
+    auto ell = [&](const QRectF& r, bool fill = false, const QColor& c = QColor(), qreal w = 2.0) {
+        p.save();
+        if (fill) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(c.isValid() ? c : ink);
+        } else {
+            p.setPen(penFor(c.isValid() ? c : ink, w));
+            p.setBrush(Qt::NoBrush);
+        }
+        p.drawEllipse(r);
+        p.restore();
+    };
+    auto dot = [&](const QPointF& c, qreal r, const QColor& col = QColor()) {
+        ell(QRectF(c.x() - r, c.y() - r, 2 * r, 2 * r), true, col.isValid() ? col : ink);
     };
 
     switch (id) {
-    case IcSelect: {
-        // 鼠标指针：实心剪影 + 右上点击波纹点缀
-        QPainterPath cur;
-        cur.moveTo(6.0, 3.4);
-        cur.lineTo(6.0, 18.6);
-        cur.lineTo(10.0, 15.0);
-        cur.lineTo(12.4, 20.4);
-        cur.lineTo(15.0, 19.2);
-        cur.lineTo(12.5, 13.9);
-        cur.lineTo(17.9, 13.6);
-        cur.closeSubpath();
-        p.setPen(Qt::NoPen);
-        p.setBrush(ink);
-        p.drawPath(cur);
-        dot(QPointF(18.6, 5.6), 1.6, accent);
+    case IcSelect:
+        poly({{6, 3}, {6, 19}, {10.2, 15.2}, {12.6, 20.6}, {15.2, 19.4}, {12.7, 14.2}, {18, 14}}, true);
         break;
-    }
     case IcRect:
-        // 矩形标注 + 右上角节点（与选区手柄呼应）
-        p.drawRoundedRect(QRectF(4.0, 6.0, 16.0, 12.0), 2.0, 2.0);
-        dot(QPointF(20.0, 6.0), 2.0, accent);
+        rrect(QRectF(3.5, 5.5, 17, 13), 2);
         break;
     case IcEllipse:
-        p.drawEllipse(QRectF(3.8, 5.8, 16.4, 12.4));
-        dot(QPointF(18.9, 7.4), 2.0, accent);
+        ell(QRectF(3.5, 5, 17, 14));
         break;
     case IcLine:
-        // 直线 + 两端空心端点
-        p.drawLine(QPointF(7.0, 17.0), QPointF(17.0, 7.0));
-        p.setBrush(QColor(32, 36, 46)); // 与工具栏底色一致，端点呈空心
-        p.drawEllipse(QPointF(5.6, 18.4), 2.0, 2.0);
-        p.drawEllipse(QPointF(18.4, 5.6), 2.0, 2.0);
-        p.setBrush(Qt::NoBrush);
+        line({{5.5, 18.5}, {18.5, 5.5}});
+        dot(QPointF(5.5, 18.5), 1.6);
+        dot(QPointF(18.5, 5.5), 1.6);
         break;
-    case IcArrow: {
-        // 箭头：斜杆 + 开放式箭头（与双箭头同语言）
-        p.drawLine(QPointF(5.4, 18.6), QPointF(17.4, 6.6));
-        QPainterPath head;
-        head.moveTo(10.6, 5.2);
-        head.lineTo(18.8, 5.2);
-        head.lineTo(18.8, 13.4);
-        p.drawPath(head);
+    case IcArrow:
+        line({{5, 19}, {18, 6}});
+        line({{10, 5}, {19, 5}, {19, 14}});
         break;
-    }
-    case IcArrowBoth: {
-        p.drawLine(QPointF(7.2, 16.8), QPointF(16.8, 7.2));
-        QPainterPath h1, h2;
-        h1.moveTo(11.4, 4.6);
-        h1.lineTo(19.4, 4.6);
-        h1.lineTo(19.4, 12.6);
-        h2.moveTo(12.6, 19.4);
-        h2.lineTo(4.6, 19.4);
-        h2.lineTo(4.6, 11.4);
-        p.drawPath(h1);
-        p.drawPath(h2);
+    case IcArrowBoth:
+        line({{7, 17}, {17, 7}});
+        line({{11, 4.5}, {19.5, 4.5}, {19.5, 13}});
+        line({{13, 19.5}, {4.5, 19.5}, {4.5, 11}});
         break;
-    }
-    case IcPen: {
-        // 铅笔：斜置笔身、笔尖点缀、尾端橡皮分隔线
-        QPainterPath body;
-        body.moveTo(15.0, 3.8);
-        body.lineTo(20.2, 9.0);
-        body.lineTo(10.2, 19.0);
-        body.lineTo(4.6, 20.2);
-        body.lineTo(5.8, 14.6);
-        body.closeSubpath();
-        p.drawPath(body);
-        p.drawLine(QPointF(13.2, 5.6), QPointF(18.4, 10.8));
-        p.drawLine(QPointF(7.4, 17.4), QPointF(6.2, 13.8));
-        dot(QPointF(5.3, 19.5), 1.3, accent);
+    case IcPen:
+        poly({{15.5, 3.5}, {20.5, 8.5}, {10, 19}, {4.5, 20.5}, {6, 15}});
+        line({{13, 6}, {18, 11}});
         break;
-    }
-    case IcHighlight: {
-        // 荧光笔：斜置记号笔（笔身+笔帽线+笔尖）+ 底部高亮色带
-        accentLine(QPointF(3.8, 20.6), QPointF(14.2, 20.6), 3.4);
-        QPainterPath marker;
-        marker.moveTo(15.4, 3.4);
-        marker.lineTo(20.6, 8.6);
-        marker.lineTo(11.4, 17.8);
-        marker.lineTo(6.6, 17.0);
-        marker.lineTo(5.8, 12.2);
-        marker.closeSubpath();
-        p.drawPath(marker);
-        p.drawLine(QPointF(13.6, 5.2), QPointF(18.8, 10.4)); // 笔帽线
-        p.drawLine(QPointF(8.6, 14.6), QPointF(6.6, 17.0));   // 笔尖
+    case IcHighlight:
+        poly({{14.5, 3.5}, {20.5, 9.5}, {11, 19}, {5.5, 18.5}, {5, 13}});
+        line({{12.5, 5.5}, {18.5, 11.5}});
+        line({{4, 21.5}, {13, 21.5}}, accent, 3.2);
         break;
-    }
     case IcMosaic: {
-        // 马赛克：3×3 圆角像素格，明暗交错，一格点缀
-        p.setPen(Qt::NoPen);
-        const qreal cell = 4.9, gap = 0.9, x0 = 3.9, y0 = 3.9;
+        const int alpha[9] = {255, 110, 255, 110, 255, 110, 255, 110, 255};
         for (int r = 0; r < 3; ++r) {
             for (int c = 0; c < 3; ++c) {
-                QColor col = ink;
-                if (r == 1 && c == 1)
-                    col = accent;
-                else if ((r + c) % 2 == 1)
-                    col.setAlpha(105);
-                p.setBrush(col);
-                p.drawRoundedRect(QRectF(x0 + c * (cell + gap), y0 + r * (cell + gap),
-                                         cell, cell),
-                                  1.2, 1.2);
+                QColor col = (r == 1 && c == 1) ? accent : ink;
+                if (!(r == 1 && c == 1))
+                    col.setAlpha(alpha[r * 3 + c] * ink.alpha() / 255);
+                const qreal x = 3.8 + c * 5.9, y = 3.8 + r * 5.9;
+                rrect(QRectF(x, y, 4.7, 4.7), 1.1, true, col);
             }
         }
         break;
     }
-    case IcText: {
-        // 文字：T 字形 + 点缀基线
-        QPen tp(ink, 2.1);
-        tp.setCapStyle(Qt::RoundCap);
-        p.setPen(tp);
-        p.drawLine(QPointF(5.0, 5.6), QPointF(19.0, 5.6));
-        p.drawLine(QPointF(12.0, 5.6), QPointF(12.0, 17.2));
-        accentLine(QPointF(8.2, 20.2), QPointF(15.8, 20.2), 2.4);
+    case IcText:
+        line({{5, 5.5}, {19, 5.5}}, QColor(), 2.3);
+        line({{12, 5.5}, {12, 19}}, QColor(), 2.3);
         break;
-    }
-    case IcNumber: {
-        // 步骤编号：实心圆底 + 白色数字 + 递增小标
-        p.setPen(Qt::NoPen);
-        p.setBrush(accent);
-        p.drawEllipse(QPointF(10.4, 11.6), 7.0, 7.0);
-        p.setBrush(Qt::NoBrush);
-        QPen np(ink, 1.9);
-        np.setCapStyle(Qt::RoundCap);
-        p.setPen(np);
-        p.drawLine(QPointF(7.6, 9.2), QPointF(13.2, 9.2));
-        p.drawLine(QPointF(10.4, 9.2), QPointF(10.4, 14.6));
-        p.setPen(QPen(ink, 1.6));
-        p.drawLine(QPointF(15.8, 12.6), QPointF(20.2, 12.6));
-        p.drawLine(QPointF(18.0, 12.6), QPointF(18.0, 18.6));
-        p.drawLine(QPointF(15.9, 18.6), QPointF(16.8, 17.4));
-        p.drawLine(QPointF(16.8, 17.4), QPointF(18.0, 18.6));
+    case IcNumber:
+        ell(QRectF(4, 4, 16, 16), true, accent);
+        line({{9.5, 9}, {12, 7.5}, {12, 17}}, QColor(Qt::white), 2.1);
+        line({{9, 17}, {15, 17}}, QColor(Qt::white), 2.1);
         break;
-    }
-    case IcEraser: {
-        // 橡皮擦：斜置方块橡皮 + 底部碎屑
-        QPainterPath body;
-        body.moveTo(9.2, 4.2);
-        body.lineTo(19.4, 10.6);
-        body.lineTo(14.2, 18.6);
-        body.lineTo(4.2, 12.4);
-        body.closeSubpath();
-        p.drawPath(body);
-        p.drawLine(QPointF(9.8, 13.6), QPointF(16.4, 8.6));
-        dot(QPointF(5.2, 19.4), 1.0, accent);
-        dot(QPointF(8.4, 20.6), 0.8, ink);
-        dot(QPointF(3.4, 16.4), 0.8, ink);
+    case IcEraser:
+        poly({{14, 3.5}, {20.5, 10}, {13, 19.5}, {4, 19.5}, {4, 13}});
+        line({{9.5, 9}, {16, 17}});
+        line({{3.5, 21.5}, {20.5, 21.5}});
         break;
-    }
-    case IcRatio: {
-        // 比例锁定：矩形 + 对角斜线 + 锁角
-        p.drawRoundedRect(QRectF(4.0, 6.2, 16.0, 12.0), 2.0, 2.0);
-        p.drawLine(QPointF(4.0, 18.2), QPointF(20.0, 6.2));
-        p.setPen(Qt::NoPen);
-        p.setBrush(QColor(32, 36, 46));
-        p.drawEllipse(QPointF(20.0, 6.2), 2.2, 2.2);
-        p.setBrush(accent);
-        p.drawEllipse(QPointF(20.0, 6.2), 1.4, 1.4);
+    case IcRatio:
+        rrect(QRectF(4, 4, 16, 16), 2.5);
+        line({{4, 20}, {20, 4}}, accent);
+        dot(QPointF(20, 4), 1.8, accent);
         break;
-    }
-    case IcPrint: {
-        // 打印机：纸 + 机身 + 出纸
-        p.drawRect(QRectF(6.6, 3.4, 10.8, 5.2));
-        QPainterPath body;
-        body.moveTo(4.0, 8.6);
-        body.lineTo(20.0, 8.6);
-        body.lineTo(20.0, 15.8);
-        body.lineTo(4.0, 15.8);
-        body.closeSubpath();
-        p.drawPath(body);
-        p.drawLine(QPointF(7.0, 18.8), QPointF(17.0, 18.8));
-        accentLine(QPointF(6.0, 12.2), QPointF(10.4, 12.2), 2.0);
+    case IcPrint:
+        line({{7, 8}, {7, 3.5}, {17, 3.5}, {17, 8}});
+        rrect(QRectF(3.5, 8, 17, 8), 2);
+        rrect(QRectF(7, 13.5, 10, 7), 1);
+        dot(QPointF(17.3, 11), 1.1, accent);
         break;
-    }
-    case IcRecord: {
-        // 录制：圆角框 + 居中实心圆（REC）
-        p.drawRoundedRect(QRectF(3.4, 5.2, 17.2, 13.6), 2.4, 2.4);
-        p.setPen(Qt::NoPen);
-        p.setBrush(accent);
-        p.drawEllipse(QPointF(12.0, 12.0), 3.6, 3.6);
+    case IcRecord:
+        rrect(QRectF(3.5, 5.5, 17, 13), 3);
+        dot(QPointF(12, 12), 3.6, accent);
         break;
-    }
-    case IcCopy: {
-        // 复制：前后两张圆角纸，前纸带点缀文字行
-        QPainterPath back, front, cut;
-        back.addRoundedRect(QRectF(8.4, 3.8, 11.8, 11.8), 2.4, 2.4);
-        front.addRoundedRect(QRectF(3.8, 8.4, 11.8, 11.8), 2.4, 2.4);
-        cut.addRoundedRect(QRectF(2.2, 6.8, 15.0, 15.0), 3.4, 3.4);
-        p.drawPath(back.subtracted(cut));
-        p.drawPath(front);
-        accentLine(QPointF(7.0, 13.2), QPointF(12.4, 13.2), 2.0);
-        p.drawLine(QPointF(7.0, 16.6), QPointF(10.6, 16.6));
+    case IcCopy:
+        rrect(QRectF(9, 3.5, 11.5, 11.5), 2.5);
+        rrect(QRectF(3.5, 9, 11.5, 11.5), 2.5);
         break;
-    }
-    case IcSave: {
-        // 保存：下载箭头入托盘
-        p.drawLine(QPointF(12, 3.8), QPointF(12, 13.4));
-        QPainterPath head;
-        head.moveTo(7.6, 10.2);
-        head.lineTo(12, 14.6);
-        head.lineTo(16.4, 10.2);
-        p.drawPath(head);
-        QPainterPath tray;
-        tray.moveTo(4.4, 15.4);
-        tray.lineTo(4.4, 17.8);
-        tray.quadTo(4.4, 20.2, 6.8, 20.2);
-        tray.lineTo(17.2, 20.2);
-        tray.quadTo(19.6, 20.2, 19.6, 17.8);
-        tray.lineTo(19.6, 15.4);
-        p.drawPath(tray);
+    case IcSave:
+        line({{12, 3.5}, {12, 14}});
+        line({{7, 9.5}, {12, 14.5}, {17, 9.5}});
+        line({{4, 15.5}, {4, 18.5}, {20, 18.5}, {20, 15.5}});
         break;
-    }
-    case IcPin: {
-        // 图钉：竖置钉头 + 领口 + 针尖（贴到屏幕）
-        QPainterPath headPath;
-        headPath.moveTo(8.6, 3.4);
-        headPath.lineTo(15.4, 3.4);
-        headPath.lineTo(14.2, 10.6);
-        headPath.lineTo(9.8, 10.6);
-        headPath.closeSubpath();
-        p.drawPath(headPath);
-        p.drawLine(QPointF(6.4, 13.2), QPointF(17.6, 13.2)); // 领口
-        p.drawLine(QPointF(12.0, 13.2), QPointF(12.0, 19.6)); // 针
-        dot(QPointF(12.0, 20.8), 1.3, accent);
+    case IcPin:
+        // 贴图定版方案2：双卡错叠 + 右上图钉点
+        rrect(QRectF(3.5, 8, 13, 12.5), 2.5);
+        rrect(QRectF(7.5, 4.5, 13, 12.5), 2.5);
+        line({{10.5, 13.5}, {14, 10.5}, {17.5, 13.5}});
+        dot(QPointF(18.5, 6), 2.5, accent);
         break;
-    }
-    case IcOcr: {
-        // OCR：扫描取景四角 + 文字行 + 点缀扫描线
-        QPainterPath corners;
-        corners.moveTo(3.2, 8.0);
-        corners.lineTo(3.2, 5.4);
-        corners.quadTo(3.2, 3.2, 5.4, 3.2);
-        corners.lineTo(8.0, 3.2);
-        corners.moveTo(16.0, 3.2);
-        corners.lineTo(18.6, 3.2);
-        corners.quadTo(20.8, 3.2, 20.8, 5.4);
-        corners.lineTo(20.8, 8.0);
-        corners.moveTo(3.2, 16.0);
-        corners.lineTo(3.2, 18.6);
-        corners.quadTo(3.2, 20.8, 5.4, 20.8);
-        corners.lineTo(8.0, 20.8);
-        corners.moveTo(16.0, 20.8);
-        corners.lineTo(18.6, 20.8);
-        corners.quadTo(20.8, 20.8, 20.8, 18.6);
-        corners.lineTo(20.8, 16.0);
-        p.drawPath(corners);
-        QPen linePen(ink, 2.0);
-        linePen.setCapStyle(Qt::RoundCap);
-        p.setPen(linePen);
-        p.drawLine(QPointF(7.8, 8.4), QPointF(16.2, 8.4));
-        p.drawLine(QPointF(7.8, 15.6), QPointF(13.4, 15.6));
-        accentLine(QPointF(7.8, 12.0), QPointF(16.2, 12.0), 2.2);
+    case IcOcr:
+        line({{8, 3.5}, {5, 3.5}, {3.5, 5}, {3.5, 8}});
+        line({{16, 3.5}, {19, 3.5}, {20.5, 5}, {20.5, 8}});
+        line({{20.5, 16}, {20.5, 19}, {19, 20.5}, {16, 20.5}});
+        line({{8, 20.5}, {5, 20.5}, {3.5, 19}, {3.5, 16}});
+        line({{7.5, 8.5}, {16.5, 8.5}});
+        line({{7.5, 12}, {16.5, 12}}, accent, 2.2);
+        line({{7.5, 15.5}, {13, 15.5}});
         break;
-    }
     case IcTranslate: {
-        // 翻译：A / 文双气泡对角排布
-        QPainterPath b1;
-        b1.addRoundedRect(QRectF(2.8, 3.0, 11.6, 10.4), 3.0, 3.0);
-        p.drawPath(b1);
-        QPainterPath tail1;
-        tail1.moveTo(6.4, 13.2);
-        tail1.lineTo(5.2, 16.4);
-        tail1.lineTo(9.6, 13.4);
-        p.drawPath(tail1);
-        QPainterPath b2;
-        b2.addRoundedRect(QRectF(9.6, 10.6, 11.6, 10.4), 3.0, 3.0);
-        // 后气泡压住前气泡右下角：先以工具栏底色填充再描边
+        // 翻译定版方案3：双语言方块错叠 A / 文（后块强调色实心、白字）
+        rrect(QRectF(3, 3.5, 11, 11), 3);
+        line({{6, 11.5}, {8.5, 6.5}, {11, 11.5}});
+        line({{6.9, 10}, {10.1, 10}});
+        rrect(QRectF(10, 10, 11, 11), 3, true, accent);
+        const QColor white(Qt::white);
+        line({{13, 13.8}, {18, 13.8}}, white, 1.9);
+        line({{15.5, 13.8}, {15.5, 16.6}}, white, 1.9);
+        line({{13.3, 19.3}, {15.5, 17}, {17.7, 19.3}}, white, 1.9);
+        break;
+    }
+    case IcLongCapture:
+        // 长截图定版方案3：纵向拉伸选区框（虚线侧边）+ 上下箭头
+        for (qreal y : {5.0, 9.5, 14.0}) {
+            line({{6, y}, {6, y + 2.6}});
+            line({{18, y}, {18, y + 2.6}});
+        }
+        line({{6, 4.2}, {18, 4.2}});
+        line({{6, 19.8}, {18, 19.8}});
+        line({{12, 8}, {12, 16}}, accent, 2.2);
+        line({{9.6, 10.2}, {12, 7.8}, {14.4, 10.2}}, accent, 2.2);
+        line({{9.6, 13.8}, {12, 16.2}, {14.4, 13.8}}, accent, 2.2);
+        break;
+    case IcQr:
+        for (const QPointF& o : {QPointF(3.8, 3.8), QPointF(13.4, 3.8), QPointF(3.8, 13.4)}) {
+            rrect(QRectF(o.x(), o.y(), 6.8, 6.8), 1.6);
+            dot(QPointF(o.x() + 3.4, o.y() + 3.4), 1.7);
+        }
+        dot(QPointF(14.8, 14.8), 1.5, accent);
+        dot(QPointF(19, 14.8), 1.5);
+        dot(QPointF(14.8, 19), 1.5);
+        dot(QPointF(19, 19), 1.5, accent);
+        break;
+    case IcDropper:
+        // 取色定版方案2：放大镜 + 中心色点
+        ell(QRectF(3.5, 3.5, 14, 14), false, QColor(), 2.2);
+        line({{15.5, 15.5}, {21, 21}}, QColor(), 2.8);
+        dot(QPointF(10.5, 10.5), 3.4, accent);
+        break;
+    case IcClose:
+        line({{6, 6}, {18, 18}}, QColor(), 2.3);
+        line({{18, 6}, {6, 18}}, QColor(), 2.3);
+        break;
+    case IcUndo:
         p.save();
-        p.setPen(Qt::NoPen);
-        p.setBrush(QColor(23, 56, 74)); // 与 feature 按钮底色一致
-        p.drawPath(b2);
+        p.setPen(penFor(ink, 2.0));
+        p.setBrush(Qt::NoBrush);
+        p.drawArc(QRectF(6, 6.5, 14, 14), -180 * 16, 270 * 16);
         p.restore();
-        p.setPen(pen);
-        p.drawPath(b2);
-        QPainterPath tail2;
-        tail2.moveTo(17.6, 20.8);
-        tail2.lineTo(18.8, 23.2);
-        tail2.lineTo(14.6, 21.0);
-        p.drawPath(tail2);
-        QFont fa(QStringLiteral("Segoe UI"));
-        fa.setPixelSize(9);
-        fa.setBold(true);
-        p.setFont(fa);
-        p.setPen(ink);
-        p.drawText(QRectF(2.8, 3.2, 11.6, 10.0), Qt::AlignCenter, QStringLiteral("A"));
-        QFont fw(QStringLiteral("Microsoft YaHei UI"));
-        fw.setPixelSize(9);
-        fw.setBold(true);
-        p.setFont(fw);
-        p.drawText(QRectF(9.6, 10.8, 11.6, 10.0), Qt::AlignCenter, QStringLiteral("文"));
+        line({{6, 6.5}, {13, 6.5}});
+        line({{9.5, 3}, {5.5, 7}, {9.5, 11}});
         break;
-    }
-    case IcLongCapture: {
-        // 长截图：竖长页面 + 内容行 + 向下滚动箭头点缀
-        p.drawRoundedRect(QRectF(7.0, 2.8, 10.0, 18.4), 2.0, 2.0);
-        p.drawLine(QPointF(9.8, 6.4), QPointF(14.2, 6.4));
-        p.drawLine(QPointF(9.8, 17.6), QPointF(14.2, 17.6));
-        accentLine(QPointF(12.0, 9.6), QPointF(12.0, 13.8), 2.2);
-        QPainterPath chev;
-        chev.moveTo(9.2, 12.2);
-        chev.lineTo(12.0, 15.0);
-        chev.lineTo(14.8, 12.2);
+    case IcRedo:
         p.save();
-        QPen ap(accent, 2.0);
-        ap.setCapStyle(Qt::RoundCap);
-        ap.setJoinStyle(Qt::RoundJoin);
-        p.setPen(ap);
-        p.drawPath(chev);
+        p.setPen(penFor(ink, 2.0));
+        p.setBrush(Qt::NoBrush);
+        p.drawArc(QRectF(4, 6.5, 14, 14), 90 * 16, 270 * 16);
         p.restore();
+        line({{11, 6.5}, {18, 6.5}});
+        line({{14.5, 3}, {18.5, 7}, {14.5, 11}});
         break;
-    }
-    case IcQr: {
-        // 二维码：三个定位方块 + 右下数据点
-        p.drawRoundedRect(QRectF(3.6, 3.6, 7.2, 7.2), 1.6, 1.6);
-        p.drawRoundedRect(QRectF(13.2, 3.6, 7.2, 7.2), 1.6, 1.6);
-        p.drawRoundedRect(QRectF(3.6, 13.2, 7.2, 7.2), 1.6, 1.6);
-        dot(QPointF(7.2, 7.2), 1.7, ink);
-        dot(QPointF(16.8, 7.2), 1.7, ink);
-        dot(QPointF(7.2, 16.8), 1.7, ink);
-        dot(QPointF(14.6, 14.6), 1.5, accent);
-        dot(QPointF(19.0, 14.6), 1.5, ink);
-        dot(QPointF(14.6, 19.0), 1.5, ink);
-        dot(QPointF(19.0, 19.0), 1.5, accent);
+    case IcSprite:
+        // 精灵钮：圆脸 + 龙角 + 眼睛，点开迷你轮盘
+        ell(QRectF(5, 7, 14, 13));
+        line({{7.5, 7.5}, {5.5, 3.5}});
+        line({{16.5, 7.5}, {18.5, 3.5}});
+        dot(QPointF(9.3, 13), 1.3, accent);
+        dot(QPointF(14.7, 13), 1.3, accent);
+        line({{10, 16.8}, {12, 18}, {14, 16.8}});
         break;
-    }
-    case IcDropper: {
-        // 取色滴管：斜置管身 + 顶部胶头 + 滴落色滴点缀
-        p.drawLine(QPointF(15.8, 3.2), QPointF(20.8, 8.2)); // 胶头
-        QPainterPath body;
-        body.moveTo(16.6, 7.4);
-        body.lineTo(10.4, 13.6);
-        body.lineTo(5.2, 18.8);
-        body.lineTo(6.8, 14.4);
-        body.lineTo(13.0, 8.2);
-        body.closeSubpath();
-        p.drawPath(body);
-        p.drawLine(QPointF(13.4, 10.6), QPointF(17.0, 14.2)); // 管身刻度
-        QPainterPath drop;
-        drop.moveTo(17.6, 15.4);
-        drop.quadTo(20.0, 18.2, 20.0, 19.6);
-        drop.quadTo(20.0, 21.4, 17.6, 21.4);
-        drop.quadTo(15.2, 21.4, 15.2, 19.6);
-        drop.quadTo(15.2, 18.2, 17.6, 15.4);
-        p.save();
-        p.setPen(Qt::NoPen);
-        p.setBrush(accent);
-        p.drawPath(drop);
-        p.restore();
-        break;
-    }
-    case IcClose: {
-        QPen cp(ink, 2.0);
-        cp.setCapStyle(Qt::RoundCap);
-        p.setPen(cp);
-        p.drawLine(QPointF(6.6, 6.6), QPointF(17.4, 17.4));
-        p.drawLine(QPointF(17.4, 6.6), QPointF(6.6, 17.4));
-        break;
-    }
-    case IcUndo: {
-        // 撤销：回弯箭头，开放箭头与整套同语言
-        QPainterPath arc;
-        arc.moveTo(5.0, 8.6);
-        arc.lineTo(13.4, 8.6);
-        arc.cubicTo(17.0, 8.6, 19.6, 11.2, 19.6, 14.4);
-        arc.cubicTo(19.6, 17.6, 17.0, 20.2, 13.4, 20.2);
-        arc.lineTo(10.0, 20.2);
-        p.drawPath(arc);
-        QPainterPath head;
-        head.moveTo(9.0, 4.6);
-        head.lineTo(4.8, 8.6);
-        head.lineTo(9.0, 12.6);
-        p.drawPath(head);
-        break;
-    }
-    case IcRedo: {
-        QPainterPath arc;
-        arc.moveTo(19.0, 8.6);
-        arc.lineTo(10.6, 8.6);
-        arc.cubicTo(7.0, 8.6, 4.4, 11.2, 4.4, 14.4);
-        arc.cubicTo(4.4, 17.6, 7.0, 20.2, 10.6, 20.2);
-        arc.lineTo(14.0, 20.2);
-        p.drawPath(arc);
-        QPainterPath head;
-        head.moveTo(15.0, 4.6);
-        head.lineTo(19.2, 8.6);
-        head.lineTo(15.0, 12.6);
-        p.drawPath(head);
-        break;
-    }
     }
 }
 
 QIcon makeIcon(IconId id, const QColor& ink = kIconInk)
 {
     QIcon ic;
-    // 普通/选中（On）同图保证蓝青底清晰；禁用态单独降透明度，
+    // B：普通墨色、选中（On）蓝图标配浅蓝胶囊；禁用态单独降透明度，
     // 不让 Qt 自动灰化把线条糊掉。
     for (int px : {22, 44, 66, 88}) {
         QPixmap pm(px, px);
@@ -616,12 +443,23 @@ QIcon makeIcon(IconId id, const QColor& ink = kIconInk)
         p.scale(px / 24.0, px / 24.0);
         paintToolIcon(p, id, ink);
         p.end();
+        // 选中态为浅蓝胶囊 #EAF2FE：On 态图标改 B 蓝重绘
+        // （红关闭钮/白胶囊钮不 checkable，On 图不会被用到）
+        QPixmap onPm(px, px);
+        onPm.fill(Qt::transparent);
+        {
+            QPainter op(&onPm);
+            op.setRenderHint(QPainter::Antialiasing);
+            op.setRenderHint(QPainter::TextAntialiasing);
+            op.scale(px / 24.0, px / 24.0);
+            paintToolIcon(op, id, iconAccent());
+        }
         ic.addPixmap(pm, QIcon::Normal, QIcon::Off);
-        ic.addPixmap(pm, QIcon::Normal, QIcon::On);
+        ic.addPixmap(onPm, QIcon::Normal, QIcon::On);
         ic.addPixmap(pm, QIcon::Active, QIcon::Off);
-        ic.addPixmap(pm, QIcon::Active, QIcon::On);
+        ic.addPixmap(onPm, QIcon::Active, QIcon::On);
         ic.addPixmap(pm, QIcon::Selected, QIcon::Off);
-        ic.addPixmap(pm, QIcon::Selected, QIcon::On);
+        ic.addPixmap(onPm, QIcon::Selected, QIcon::On);
         QPixmap dim = pm;
         QPainter dp(&dim);
         dp.setCompositionMode(QPainter::CompositionMode_DestinationIn);
@@ -632,6 +470,61 @@ QIcon makeIcon(IconId id, const QColor& ink = kIconInk)
     }
     return ic;
 }
+
+// OCR / 翻译带字胶囊钮：自绘对齐，不用 QToolButton 默认排版。
+// 旧排版问题：图标 18px 与 12px 文字按各自盒子居中，拉丁/汉字光学
+// 中心不一致，且两钮宽度 72/78 不同、内边距不一，看着没对齐。
+// 这里两钮同宽、图标同尺寸、图标与文字同一条垂直中心线：
+// 图标中心 = 钮高/2，文字基线 = 钮高/2 + (ascent-descent)/2。
+class FeatureCapsuleButton : public QToolButton
+{
+public:
+    FeatureCapsuleButton(const QIcon& icon, const QString& label, const QColor& bg,
+                         QWidget* parent)
+        : QToolButton(parent), m_label(label), m_bg(bg)
+    {
+        setIcon(icon);
+        setFixedSize(76, 32);
+        setCursor(Qt::PointingHandCursor);
+        setFocusPolicy(Qt::NoFocus);
+        QFont f = font();
+        f.setPixelSize(12);
+        f.setWeight(QFont::DemiBold);
+        setFont(f);
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const QColor bg = isDown() ? m_bg.darker(115)
+                          : underMouse() ? m_bg.lighter(112)
+                                         : m_bg;
+        p.setPen(Qt::NoPen);
+        p.setBrush(bg);
+        p.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 10, 10);
+
+        constexpr int kIconPx = 16;   // 两钮图标同尺寸
+        constexpr int kGap = 6;       // 图标与文字间距一致
+        const QFontMetrics fm(font());
+        const int textW = fm.horizontalAdvance(m_label);
+        const int totalW = kIconPx + kGap + textW;
+        const qreal startX = (width() - totalW) / 2.0; // 整组居中，左右内边距相等
+        const qreal cy = height() / 2.0;
+        const QPixmap pm = icon().pixmap(kIconPx, kIconPx);
+        p.drawPixmap(QRectF(startX, cy - kIconPx / 2.0, kIconPx, kIconPx),
+                     pm, pm.rect());
+        p.setFont(font());
+        p.setPen(QColor(Qt::white));
+        const qreal baseline = cy + (fm.ascent() - fm.descent()) / 2.0;
+        p.drawText(QPointF(startX + kIconPx + kGap, baseline), m_label);
+    }
+
+private:
+    QString m_label;
+    QColor m_bg;
+};
 
 QIcon iconForTool(CaptureOverlay::Tool t)
 {
@@ -652,44 +545,52 @@ QIcon iconForTool(CaptureOverlay::Tool t)
     return QIcon();
 }
 
-// 颜色色块：与整套统一的圆角方 + 浅色描边环（深色底/白/黑都可辨）
-QPixmap colorSwatch(const QColor& c, int size)
-{
-    QPixmap pm(size * 2, size * 2);
-    pm.setDevicePixelRatio(2.0);
-    pm.fill(Qt::transparent);
-    QPainter p(&pm);
-    p.setRenderHint(QPainter::Antialiasing);
-    p.scale(2.0, 2.0);
-    p.setPen(QPen(QColor(233, 236, 245, 200), 1.4));
-    p.setBrush(c);
-    p.drawRoundedRect(QRectF(1.6, 1.6, size - 3.2, size - 3.2), 4.5, 4.5);
-    p.end();
-    return pm;
-}
-
-// 笔宽：三档粗细梯度同图陈列，当前档蓝青高亮、其余降透明度
-QIcon widthIcon(int w)
+// 颜色圆点：实心圆显示当前标注颜色（用户定版，不要色轮/方块）。
+// 多尺寸 pixmap 与 makeIcon 同一套画法；此前单张 DPR pixmap 在
+// QToolButton 里被裁成扇形，与预览原型不一致。浅灰描边环保证
+// 白/黑在深浅底上都可辨，圆点颜色随当前选中颜色变。
+QIcon colorDotIcon(const QColor& c)
 {
     QIcon ic;
-    for (int scale : {1, 2, 3}) {
-        QPixmap pm(30 * scale, 22 * scale);
+    for (int px : {20, 40, 60, 80}) {
+        QPixmap pm(px, px);
         pm.fill(Qt::transparent);
         QPainter p(&pm);
         p.setRenderHint(QPainter::Antialiasing);
-        p.scale(scale, scale);
-        const int widths[3] = {2, 4, 7};
-        const qreal ys[3] = {4.5, 11.0, 17.5};
+        p.scale(px / 24.0, px / 24.0);
+        p.setPen(QPen(QColor(0xC9, 0xD2, 0xDE), 1.2)); // 白底发丝环，红点本体保留
+        p.setBrush(c);
+        p.drawEllipse(QRectF(4.0, 4.0, 16.0, 16.0));
+        p.end();
+        ic.addPixmap(pm);
+    }
+    return ic;
+}
+
+// 笔宽：三档粗细梯度同图陈列，当前档强调色、其余降透明度。
+// 方形多尺寸与 makeIcon 同一套画法；此前 30x22 非方 pixmap 在
+// 按钮里被裁切，只剩一根线，与预览不一致。
+QIcon widthIcon(int w)
+{
+    QIcon ic;
+    for (int px : {22, 44, 66, 88}) {
+        QPixmap pm(px, px);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.scale(px / 24.0, px / 24.0);
+        const qreal widths[3] = {1.8, 3.2, 5.0};
+        const qreal ys[3] = {6.5, 12.0, 17.5};
         for (int i = 0; i < 3; ++i) {
             const bool cur = (w <= 2 && i == 0) || (w >= 3 && w <= 5 && i == 1)
                              || (w >= 6 && i == 2);
             QColor col = cur ? iconAccent() : kIconInk;
             if (!cur)
-                col.setAlpha(110);
-            QPen pen(col, widths[i] * 0.72);
+                col.setAlpha(120);
+            QPen pen(col, widths[i]);
             pen.setCapStyle(Qt::RoundCap);
             p.setPen(pen);
-            p.drawLine(QPointF(4.0, ys[i]), QPointF(26.0, ys[i]));
+            p.drawLine(QPointF(4.5, ys[i]), QPointF(19.5, ys[i]));
         }
         p.end();
         ic.addPixmap(pm);
@@ -697,32 +598,41 @@ QIcon widthIcon(int w)
     return ic;
 }
 
-// 二级菜单小箭头：与整套同语言自绘，不再用资源位图
-QPixmap chevronDown()
+// 精灵钮头像：预览为精灵圆形头像，不是线条脸图标。
+// 资源缺失时回退线条图标，不留空钮。
+QIcon spriteAvatarIcon()
 {
-    QPixmap pm(20, 20);
-    pm.setDevicePixelRatio(2.0);
-    pm.fill(Qt::transparent);
-    QPainter p(&pm);
-    p.setRenderHint(QPainter::Antialiasing);
-    p.scale(2.0, 2.0);
-    QPen pen(QColor(180, 188, 204), 1.7);
-    pen.setCapStyle(Qt::RoundCap);
-    pen.setJoinStyle(Qt::RoundJoin);
-    p.setPen(pen);
-    QPainterPath path;
-    path.moveTo(2.4, 3.6);
-    path.lineTo(5.0, 6.4);
-    path.lineTo(7.6, 3.6);
-    p.drawPath(path);
-    p.end();
-    return pm;
+    const QPixmap src(QStringLiteral(":/sprite/sprite-idle.png"));
+    if (src.isNull())
+        return makeIcon(IcSprite);
+    QIcon ic;
+    for (int px : {24, 48, 72, 96}) {
+        QPixmap pm(px, px);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+        QPainterPath clip;
+        clip.addEllipse(QRectF(0.5, 0.5, px - 1.0, px - 1.0));
+        p.setClipPath(clip);
+        // 取上半身方形区域（头+龙角），等比填满圆钮
+        const int side = qMin(src.width(), src.height());
+        const QRect crop((src.width() - side) / 2, 0, side, side);
+        p.drawPixmap(QRect(0, 0, px, px), src, crop);
+        p.setClipping(false);
+        p.setPen(QPen(QColor(0xE2, 0xE7, 0xEF), 1.0));
+        p.setBrush(Qt::NoBrush);
+        p.drawEllipse(QRectF(0.5, 0.5, px - 1.0, px - 1.0));
+        p.end();
+        ic.addPixmap(pm);
+    }
+    return ic;
 }
 
-// 二级菜单与工具栏同风格：深色圆角卡片，样式统一走 UiStyle 公共函数
+// 二级菜单与工具栏同风格：B 白卡发丝线、选中浅蓝（UiStyle 浅色菜单）
 void styleDarkMenu(QMenu* menu)
 {
-    UiStyle::styleMenu(menu, true);
+    UiStyle::styleMenu(menu, false);
 }
 } // namespace
 
@@ -782,8 +692,9 @@ CaptureOverlay::CaptureOverlay(QScreen* screen, const AppSettings* settings, QWi
     m_sizeLabel = new QLabel(this);
     m_sizeLabel->setObjectName(QStringLiteral("capSize"));
     m_sizeLabel->setStyleSheet(
-        QStringLiteral("background:#22242C; color:#E8E8F0; border:1px solid #343744; border-radius:6px;"
-                       "padding:4px 10px; font-size:12px;"));
+        // 尺寸牌按 B 参考图保留黑胶囊白字（压在任意画面上都可读）
+        QStringLiteral("background:#171A1F; color:#FFFFFF; border:none; border-radius:8px;"
+                       "padding:4px 10px; font-size:12px; font-weight:600;"));
     m_sizeLabel->hide();
 
     show();
@@ -951,46 +862,34 @@ void CaptureOverlay::buildToolbar()
 {
     auto* bar = new QFrame(this);
     bar->setObjectName(QStringLiteral("capToolbar"));
-    // 深色栏内的选中态 / OCR / 翻译按钮按当前强调色派生，与选区边框同色系
-    const QColor tbBase(0x20, 0x24, 0x2E);
-    const QColor tbAccent = UiStyle::accentColor();
-    const QColor tbCheckedBorder = tbAccent.lighter(130);
-    const QColor tbCheckedHover = tbAccent.lighter(112);
-    const QColor tbFeatBg = blendColor(tbBase, tbAccent, 0.28);
-    const QColor tbFeatBorder = blendColor(tbBase, tbAccent, 0.55);
-    const QColor tbFeatHover = blendColor(tbBase, tbAccent, 0.42);
-    const QColor tbFeatPressed = blendColor(tbBase, tbAccent, 0.62);
-    const QColor tbFeatHoverBorder = blendColor(tbBase, tbAccent, 0.72);
-    const QColor tbFeatText = blendColor(Qt::white, tbAccent, 0.22);
+    // B 工具栏：白胶囊大阴影、墨色图标、悬停浅灰、选中浅蓝胶囊蓝图标；
+    // OCR 蓝/翻译绿胶囊由 FeatureCapsuleButton 自绘（见下），此处 feature
+    // 规则仅作兜底。关闭钮悬停浅红（图标本身红，见 items）。
     bar->setStyleSheet(QStringLiteral(
-        "#capToolbar { background:#20242E; border:1px solid #39404F; border-radius:14px; }"
+        "#capToolbar { background:#FFFFFF; border:1px solid #E6E9EF; border-radius:16px; }"
         "#capToolbar QToolButton { background:transparent; border:1px solid transparent;"
-        "  border-radius:10px; color:#E8EDF4; font-size:12px; font-weight:600; }"
-        "#capToolbar QToolButton:hover { background:#303644; border-color:#454E60; }"
-        "#capToolbar QToolButton:pressed { background:#3B4356; }"
-        "#capToolbar QToolButton:checked { background:%1; border-color:%2; }"
-        "#capToolbar QToolButton:checked:hover { background:%3; }"
+        "  border-radius:10px; color:#2A2F36; font-size:12px; font-weight:600; }"
+        "#capToolbar QToolButton:hover { background:#F1F3F6; border-color:transparent; }"
+        "#capToolbar QToolButton:pressed { background:#E4E9F0; }"
+        "#capToolbar QToolButton:checked { background:#EAF2FE; border-color:transparent; color:#2F7CF6; }"
+        "#capToolbar QToolButton:checked:hover { background:#DCEBFD; }"
         "#capToolbar QToolButton:disabled { background:transparent; border-color:transparent; }"
-        "#capToolbar QToolButton[feature=\"true\"] { background:%4; border-color:%5;"
-        "  color:%6; padding:0 10px; }"
-        "#capToolbar QToolButton[feature=\"true\"]:hover { background:%7; border-color:%9; }"
-        "#capToolbar QToolButton[feature=\"true\"]:pressed { background:%8; }"
-        "#capToolbar QToolButton#capClose:hover { background:#B23A3A; border-color:#C94F4F; }"
-        "#capToolbar QToolButton#capClose:pressed { background:#932E2E; }"
+        "#capToolbar QToolButton[feature=\"true\"] { background:#2F7CF6; border-color:transparent;"
+        "  color:#FFFFFF; padding:0 11px; border-radius:10px; }"
+        "#capToolbar QToolButton[feature=\"true\"]:hover { background:#4A8DF7; border-color:transparent; }"
+        "#capToolbar QToolButton[feature=\"true\"]:pressed { background:#1F6BE0; }"
+        "#capToolbar QToolButton#capClose:hover { background:#FDECEC; border-color:transparent; }"
+        "#capToolbar QToolButton#capClose:pressed { background:#FADDDD; }"
         "#capToolbar QToolButton[groupBtn=\"true\"] { padding-right:6px; }"
         "#capToolbar QToolButton[groupBtn=\"true\"]::menu-button {"
         "  width:14px; border:none; background:transparent; }"
         "#capToolbar QToolButton[groupBtn=\"true\"]::menu-indicator {"
         "  image:none; width:0px; height:0px; }"
-        "#capToolbar QFrame[divider=\"true\"] { background:#3D4454; }")
-                            .arg(tbAccent.name(), tbCheckedBorder.name(), tbCheckedHover.name(),
-                                 tbFeatBg.name(), tbFeatBorder.name(), tbFeatText.name(),
-                                 tbFeatHover.name(), tbFeatPressed.name(),
-                                 tbFeatHoverBorder.name()));
+        "#capToolbar QFrame[divider=\"true\"] { background:#E6E9EF; }"));
     auto* shadow = new QGraphicsDropShadowEffect(bar);
-    shadow->setBlurRadius(30);
-    shadow->setOffset(0, 6);
-    shadow->setColor(QColor(0, 0, 0, 140));
+    shadow->setBlurRadius(36); // B 白胶囊大阴影
+    shadow->setOffset(0, 8);
+    shadow->setColor(QColor(15, 35, 70, 72));
     bar->setGraphicsEffect(shadow);
     auto* row = new QHBoxLayout(bar);
     row->setContentsMargins(7, 5, 7, 5);
@@ -1105,7 +1004,7 @@ void CaptureOverlay::buildToolbar()
     m_ratioBtn->setCursor(Qt::PointingHandCursor);
     m_ratioBtn->setFocusPolicy(Qt::NoFocus);
     m_ratioBtn->setPopupMode(QToolButton::InstantPopup);
-    m_ratioBtn->setProperty("groupBtn", true);
+    // 比例已拆到精灵迷你轮盘（buildMiniWheel 里重新挂载），不在工具栏占位
     {
         auto* menu = new QMenu(m_ratioBtn);
         styleDarkMenu(menu);
@@ -1142,9 +1041,7 @@ void CaptureOverlay::buildToolbar()
         m_ratioBtn->setMenu(menu);
         connect(menu, &QMenu::aboutToHide, this, [this] { setFocus(); });
     }
-    row->addWidget(m_ratioBtn);
-
-    divider();
+    m_ratioBtn->hide(); // 迷你轮盘建成后 reparent 过去再显示
 
     // ---- 颜色 ----
     m_colorBtn = new QToolButton(bar);
@@ -1162,7 +1059,7 @@ void CaptureOverlay::buildToolbar()
             {0, 122, 255}, {88, 86, 214}, {255, 255, 255}, {0, 0, 0},
         };
         for (const QColor& c : colors) {
-            auto* act = menu->addAction(QIcon(colorSwatch(c, 18)), c.name());
+            auto* act = menu->addAction(colorDotIcon(c), c.name());
             act->setCheckable(true);
             act->setChecked(c == m_annoColor);
             connect(act, &QAction::triggered, this, [this, act, c] {
@@ -1228,7 +1125,7 @@ void CaptureOverlay::buildToolbar()
         m_widthBtn->setMenu(menu);
         connect(menu, &QMenu::aboutToHide, this, [this] { setFocus(); });
         m_widthBtn->setIcon(widthIcon(m_annoWidth));
-        m_widthBtn->setIconSize(QSize(30, 22));
+        m_widthBtn->setIconSize(QSize(22, 22));
     }
     row->addWidget(m_widthBtn);
 
@@ -1241,7 +1138,9 @@ void CaptureOverlay::buildToolbar()
 
     divider();
 
-    // ---- 动作：复制 / 保存 / 打印 / 贴图 | 长截图 / 录制 / 二维码 / 取色 | OCR / 翻译 | 取消 ----
+    // ---- 动作（瘦身后 19 钮）：复制 / 保存 / 贴图 | 精灵钮 | OCR / 翻译 | 取消 ----
+    // 比例/打印/长截图/GIF/二维码/取色已拆到精灵轮盘（桌面双环外环 +
+    // 截图中精灵钮迷你轮盘），功能不丢、快捷键与入口保留。
     struct Item {
         IconId ic; const char* tip; void (CaptureOverlay::*slot)();
         bool feature = false; bool close = false; const char* label = nullptr;
@@ -1249,56 +1148,172 @@ void CaptureOverlay::buildToolbar()
     const Item items[] = {
         {IcCopy,      "复制到剪贴板（Enter / 双击）", &CaptureOverlay::onCopy },
         {IcSave,      "保存为文件（Ctrl+S）",         &CaptureOverlay::onSave },
-        {IcPrint,     "打印选区",                     &CaptureOverlay::onPrint },
         {IcPin,       "贴图到屏幕（Pin）",            &CaptureOverlay::onPin },
-        {IcLongCapture, "长截图（滚动拼接选区内容）",  &CaptureOverlay::onLongCapture },
-        {IcRecord,    "录制 GIF（选区屏幕录像）",     &CaptureOverlay::onRecord },
-        {IcQr,        "识别选区中的二维码",            &CaptureOverlay::onQrDecode },
-        {IcDropper,   "取色（放大镜选像素，复制 HEX）", &CaptureOverlay::onColorPick },
+        {IcSprite,    "更多：比例 / 打印 / 长截图 / GIF / 二维码 / 取色", nullptr },
         {IcOcr,       "OCR 文字提取（识别选区文字）",  &CaptureOverlay::onOcr,       true, false, "OCR" },
         {IcTranslate, "截图翻译（识别并翻译）",        &CaptureOverlay::onTranslate, true, false, "翻译" },
         {IcClose,     "取消（Esc）",                  &CaptureOverlay::onCancel,    false, true },
     };
     int itemIdx = 0;
     for (const auto& it : items) {
-        if (itemIdx == 3 || itemIdx == 7 || itemIdx == 9)
-            divider();   // 基础动作、选区增强、OCR/翻译主操作、关闭各自独立成组
-        auto* b = mk(makeIcon(it.ic, it.feature ? kIconFeature : kIconInk),
-                     QString::fromUtf8(it.tip), false);
-        if (it.label) {
-            b->setText(QString::fromUtf8(it.label));
-            b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-            b->setFixedSize(it.feature && itemIdx == 9 ? 78 : 72, kBtnSize.height());
+        if (itemIdx == 3 || itemIdx == 4 || itemIdx == 6)
+            divider();   // 基础动作、精灵钮、OCR/翻译主操作、关闭各自独立成组
+        QToolButton* b = nullptr;
+        if (it.feature) {
+            // 带字胶囊自绘对齐（图标/文字同中心线、两钮同宽同内边距）
+            // OCR 蓝胶囊 / 翻译绿胶囊，白图标白字（与审计预览一致）
+            const QColor capBg = it.ic == IcOcr ? QColor(0x2F, 0x7C, 0xF6)  // OCR 蓝
+                                                : QColor(0x22, 0xB5, 0x73); // 翻译绿
+            b = new FeatureCapsuleButton(makeIcon(it.ic, QColor(Qt::white)),
+                                         QString::fromUtf8(it.label), capBg, bar);
+            b->setToolTip(QString::fromUtf8(it.tip));
+            row->addWidget(b);
+        } else if (it.ic == IcSprite) {
+            b = mk(spriteAvatarIcon(), QString::fromUtf8(it.tip), false);
+            b->setIconSize(QSize(24, 24)); // 头像圆钮（预览为精灵头像）
+        } else if (it.close) {
+            b = mk(makeIcon(it.ic, QColor(0xF0, 0x44, 0x38)),
+                   QString::fromUtf8(it.tip), false); // 关闭钮红色（预览）
+        } else {
+            b = mk(makeIcon(it.ic), QString::fromUtf8(it.tip), false);
         }
-        if (it.feature)
-            b->setProperty("feature", true);
+        if (it.ic == IcSprite) {
+            m_spriteBtn = b;
+            b->setCheckable(true);
+            connect(b, &QToolButton::clicked, this, &CaptureOverlay::toggleMiniWheel);
+        } else if (it.slot) {
+            connect(b, &QToolButton::clicked, this, it.slot);
+        }
         if (it.close)
             b->setObjectName(QStringLiteral("capClose"));
-        connect(b, &QToolButton::clicked, this, it.slot);
-        if (it.feature)
-            b->style()->unpolish(b), b->style()->polish(b);
         ++itemIdx;
-    }
-
-    // 带二级菜单的按钮右下角叠放小箭头（自行绘制，位置稳定可见）
-    const QPixmap chevron = chevronDown();
-    for (QToolButton* b : bar->findChildren<QToolButton*>()) {
-        if (!b->property("groupBtn").toBool())
-            continue;
-        auto* tip = new QLabel(b);
-        tip->setPixmap(chevron);
-        tip->setStyleSheet(QStringLiteral("background:transparent;"));
-        tip->setAttribute(Qt::WA_TransparentForMouseEvents);
-        tip->adjustSize();
-        tip->move(b->width() - tip->width() - 2, b->height() - tip->height() - 3);
     }
 
     bar->adjustSize();
     bar->hide();
     m_toolbar = bar;
+    buildMiniWheel();
     updateColorButton();
     updateUndoButtons();
     syncToolButtons();
+}
+
+// 迷你轮盘：截图中点精灵钮，在工具栏上方弹出弧形六钮
+// （比例/打印/长截图/GIF/二维码/取色），作用于当前选区、标注不丢。
+void CaptureOverlay::buildMiniWheel()
+{
+    auto* panel = new QFrame(this);
+    panel->setObjectName(QStringLiteral("capMiniWheel"));
+    // B 迷你轮盘：白底大阴影、墨色图标+文字、悬停浅灰、选中浅蓝
+    panel->setStyleSheet(QStringLiteral(
+        "#capMiniWheel { background:#FFFFFF; border:1px solid #E6E9EF;"
+        "  border-radius:18px; }"
+        "#capMiniWheel QToolButton { background:transparent; border:1px solid transparent;"
+        "  border-radius:26px; color:#2A2F36; font-size:10px; font-weight:600; }"
+        "#capMiniWheel QToolButton:hover { background:#F1F3F6; }"
+        "#capMiniWheel QToolButton:pressed { background:#E4E9F0; }"
+        "#capMiniWheel QToolButton:checked { background:#EAF2FE; color:#2F7CF6; }"));
+    auto* shadow = new QGraphicsDropShadowEffect(panel);
+    shadow->setBlurRadius(34);
+    shadow->setOffset(0, 8);
+    shadow->setColor(QColor(15, 35, 70, 72));
+    panel->setGraphicsEffect(shadow);
+    panel->setFixedSize(356, 76);
+    panel->hide();
+    m_miniWheel = panel;
+
+    struct Extra { IconId ic; const char* label; const char* action; };
+    const Extra extras[] = {
+        {IcRatio, "比例", "ratio"},       {IcPrint, "打印", "print"},
+        {IcLongCapture, "长截图", "longcapture"}, {IcRecord, "GIF", "gif"},
+        {IcQr, "二维码", "qr"},           {IcDropper, "取色", "dropper"},
+    };
+    // 弧形排布：中间两钮略高，像轮盘上半弧
+    const int xs[] = {8, 64, 120, 176, 232, 288};
+    const int ys[] = {16, 8, 4, 4, 8, 16};
+    for (int i = 0; i < 6; ++i) {
+        QToolButton* b = nullptr;
+        if (extras[i].ic == IcRatio && m_ratioBtn) {
+            b = m_ratioBtn; // 复用原比例菜单钮，reparent 到迷你轮盘
+            b->setParent(panel);
+        } else {
+            b = new QToolButton(panel);
+            b->setIcon(makeIcon(extras[i].ic));
+            const QString action = QString::fromLatin1(extras[i].action);
+            connect(b, &QToolButton::clicked, this, [this, action] {
+                if (m_miniWheel)
+                    m_miniWheel->hide();
+                if (m_spriteBtn)
+                    m_spriteBtn->setChecked(false);
+                runExtraAction(action);
+            });
+        }
+        b->setText(QString::fromUtf8(extras[i].label));
+        b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+        b->setIconSize(QSize(18, 18));
+        b->setFixedSize(52, 52);
+        b->setCursor(Qt::PointingHandCursor);
+        b->setFocusPolicy(Qt::NoFocus);
+        b->move(xs[i], ys[i]);
+        b->show();
+    }
+}
+
+void CaptureOverlay::toggleMiniWheel()
+{
+    if (!m_miniWheel)
+        return;
+    const bool show = !m_miniWheel->isVisible();
+    if (m_spriteBtn)
+        m_spriteBtn->setChecked(show);
+    if (show) {
+        placeMiniWheel();
+        m_miniWheel->show();
+        m_miniWheel->raise();
+    } else {
+        m_miniWheel->hide();
+    }
+    setFocus();
+}
+
+void CaptureOverlay::placeMiniWheel()
+{
+    if (!m_miniWheel || !m_toolbar)
+        return;
+    // 贴在工具栏上方居中于精灵钮；上方放不下则放工具栏下方
+    const QPoint btnGlobal = m_spriteBtn
+        ? m_spriteBtn->mapTo(this, QPoint(m_spriteBtn->width() / 2, 0))
+        : m_toolbar->pos();
+    int x = btnGlobal.x() - m_miniWheel->width() / 2;
+    int y = m_toolbar->y() - m_miniWheel->height() - 8;
+    if (y < 0)
+        y = m_toolbar->y() + m_toolbar->height() + 8;
+    x = qBound(0, x, qMax(0, width() - m_miniWheel->width()));
+    y = qBound(0, y, qMax(0, height() - m_miniWheel->height()));
+    m_miniWheel->move(x, y);
+}
+
+void CaptureOverlay::runExtraAction(const QString& action)
+{
+    if (action == QLatin1String("ratio")) {
+        if (m_ratioBtn && m_ratioBtn->menu())
+            m_ratioBtn->menu()->popup(
+                m_ratioBtn->mapToGlobal(QPoint(0, m_ratioBtn->height())));
+    } else if (action == QLatin1String("print")) {
+        onPrint();
+    } else if (action == QLatin1String("longcapture")) {
+        onLongCapture();
+    } else if (action == QLatin1String("gif")) {
+        onRecord();
+    } else if (action == QLatin1String("qr")) {
+        onQrDecode();
+    } else if (action == QLatin1String("dropper")) {
+        onColorPick();
+    } else if (action == QLatin1String("ocr")) {
+        onOcr();       // 结果经 ocrRequested 进精灵气泡，不可用回退面板
+    } else if (action == QLatin1String("translate")) {
+        onTranslate();
+    }
 }
 
 void CaptureOverlay::syncToolButtons()
@@ -1335,7 +1350,7 @@ void CaptureOverlay::updateColorButton()
 {
     if (!m_colorBtn)
         return;
-    m_colorBtn->setIcon(QIcon(colorSwatch(m_annoColor, 20)));
+    m_colorBtn->setIcon(colorDotIcon(m_annoColor));
     m_colorBtn->setIconSize(QSize(20, 20));
 }
 
@@ -1363,6 +1378,8 @@ void CaptureOverlay::placeToolbar()
     pos.setX(qBound(0, pos.x(), qMax(0, width() - ts.width())));
     pos.setY(qBound(0, pos.y(), qMax(0, height() - ts.height())));
     m_toolbar->move(pos);
+    if (m_miniWheel && m_miniWheel->isVisible())
+        placeMiniWheel();
 
     const QSize phys = toPhysical(sel).size();
     m_sizeLabel->setText(QStringLiteral("%1 × %2").arg(phys.width()).arg(phys.height()));
@@ -1395,11 +1412,14 @@ void CaptureOverlay::drawChrome(QPainter& p, const QRect& r, bool dashed) const
     p.drawRect(r.adjusted(0, 0, -1, -1));
 
     if (!dashed) {
-        p.setPen(QPen(Qt::white, 1));
-        p.setBrush(accent);
+        // B 参考图手柄：白圆蓝环（命中范围不变，见 handleAt）
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QPen(accent, 1.6));
+        p.setBrush(Qt::white);
         for (const QPoint& pt : handlePoints(r))
-            p.drawRect(QRect(pt - QPoint(kHandleSize / 2, kHandleSize / 2),
-                             QSize(kHandleSize, kHandleSize)));
+            p.drawEllipse(QRectF(pt.x() - kHandleSize / 2.0,
+                                 pt.y() - kHandleSize / 2.0,
+                                 kHandleSize, kHandleSize));
     }
 }
 
@@ -1430,24 +1450,24 @@ void CaptureOverlay::drawMagnifier(QPainter& p) const
     if (src.isEmpty())
         return;
     QImage canvas(n, n, QImage::Format_ARGB32);
-    canvas.fill(QColor(20, 20, 24));
+    canvas.fill(QColor(0xEE, 0xF1, 0xF5)); // 屏外取样格浅灰
     {
         QPainter cp(&canvas);
         cp.drawImage(src.topLeft() - srcFull.topLeft(), m_shotImage, src);
     }
 
     p.save();
-    p.setPen(QPen(QColor(0, 0, 0, 180), 1));
-    p.setBrush(QColor(20, 20, 24));
+    p.setPen(QPen(QColor(0xD9, 0xDE, 0xE6), 1));
+    p.setBrush(Qt::white);
     p.drawRect(QRect(anchor, QSize(box, box)));
     p.setRenderHint(QPainter::SmoothPixmapTransform, false);
     p.drawImage(QRect(anchor, QSize(box, box)), canvas);
-    p.setPen(QColor(45, 136, 255, 220));
+    p.setPen(QColor(0x2F, 0x7C, 0xF6, 220));
     const int cx = anchor.x() + box / 2;
     const int cy = anchor.y() + box / 2;
     p.drawLine(cx, anchor.y(), cx, anchor.y() + box);
     p.drawLine(anchor.x(), cy, anchor.x() + box, cy);
-    p.setPen(Qt::white);
+    p.setPen(QColor(0xD9, 0xDE, 0xE6));
     p.drawRect(QRect(anchor, QSize(box, box)));
     p.restore();
 
@@ -1466,10 +1486,12 @@ void CaptureOverlay::drawMagnifier(QPainter& p) const
     ipos.setX(qBound(0, ipos.x(), qMax(0, width() - tsz.width())));
     ipos.setY(qBound(0, ipos.y(), qMax(0, height() - tsz.height())));
     p.save();
-    p.setPen(QPen(QColor(0, 0, 0, 180), 1));
-    p.setBrush(QColor(20, 20, 24, 225));
-    p.drawRect(QRect(ipos, tsz));
-    p.setPen(Qt::white);
+    // 读数牌 B 白卡发丝线圆角
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(QPen(QColor(0xE6, 0xE9, 0xEF), 1));
+    p.setBrush(QColor(255, 255, 255, 242));
+    p.drawRoundedRect(QRectF(QRect(ipos, tsz)), 8, 8);
+    p.setPen(QColor(0x2A, 0x2F, 0x36));
     p.setFont(f);
     p.drawText(QRect(ipos, tsz), Qt::AlignCenter, info);
     p.restore();
@@ -1477,8 +1499,13 @@ void CaptureOverlay::drawMagnifier(QPainter& p) const
 
 void CaptureOverlay::drawHint(QPainter& p) const
 {
-    const QString hint = QStringLiteral(
-        "拖拽选区 · 单击选窗口 · Enter/双击复制 · Esc 取消 · Tab 上次选区 · 方向键微调（Shift 加速 · Ctrl 缩放）");
+    const QString hint =
+        m_pendingAction == QLatin1String("ocr")
+            ? QStringLiteral("拖拽框选文字 · 松手直接识别 · 单击选窗口识别 · Esc 取消")
+        : m_pendingAction == QLatin1String("translate")
+            ? QStringLiteral("拖拽框选文字 · 松手直接翻译 · 单击选窗口翻译 · Esc 取消")
+            : QStringLiteral(
+                  "拖拽选区 · 单击选窗口 · Enter/双击复制 · Esc 取消 · Tab 上次选区 · 方向键微调（Shift 加速 · Ctrl 缩放）");
     QFont f = font();
     f.setPointSizeF(10);
     const QFontMetrics fm(f);
@@ -1486,10 +1513,11 @@ void CaptureOverlay::drawHint(QPainter& p) const
     const QPoint pos(qBound(0, 16, qMax(0, width() - tsz.width())),
                      qBound(0, height() - tsz.height() - 16,
                             qMax(0, height() - tsz.height())));
-    p.setPen(QPen(QColor(255, 255, 255, 28), 1));
-    p.setBrush(QColor(22, 24, 30, 210));
-    p.drawRoundedRect(QRectF(QRect(pos, tsz)), 8, 8);
-    p.setPen(QColor(232, 232, 240));
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(QPen(QColor(0xE6, 0xE9, 0xEF), 1));
+    p.setBrush(QColor(255, 255, 255, 238)); // B 白胶囊提示
+    p.drawRoundedRect(QRectF(QRect(pos, tsz)), 14, 14);
+    p.setPen(QColor(0x2A, 0x2F, 0x36));
     p.setFont(f);
     p.drawText(QRect(pos, tsz), Qt::AlignCenter, hint);
 }
@@ -2259,6 +2287,13 @@ void CaptureOverlay::mouseReleaseEvent(QMouseEvent* e)
         resizeSelectionTo(e->pos());
         m_state = State::Selected;
         placeToolbar();
+        // 待执行模式下选区起初太薄未触发：调整到可用尺寸松手即执行
+        const QRect r = normalizedSel();
+        if (!m_pendingAction.isEmpty() && r.width() > 8 && r.height() > 8) {
+            const QString action = m_pendingAction;
+            m_pendingAction.clear();
+            QTimer::singleShot(60, this, [this, action] { runExtraAction(action); });
+        }
     }
     update();
     e->accept();
@@ -2269,13 +2304,22 @@ void CaptureOverlay::mouseDoubleClickEvent(QMouseEvent* e)
     if (e->button() != Qt::LeftButton || m_tool != Tool::Select || m_finished)
         return;
     if (m_state == State::Selected && normalizedSel().contains(e->pos())) {
-        onCopy();
+        if (!m_pendingAction.isEmpty()) {
+            const QString action = m_pendingAction;
+            m_pendingAction.clear();
+            runExtraAction(action);
+        } else {
+            onCopy();
+        }
     } else if (m_state == State::Idle) {
         const QRect wr = m_windowRect.isValid() ? m_windowRect : detectWindowRect();
         if (wr.isValid()) {
-            // 双击窗口：直接选中并复制
+            // 双击窗口：直接选中并复制（待执行模式下 setSelected 已排程自动
+            // 执行，不能再叠加复制；pending 在排程时即被清空，故先记下）
+            const bool hadPending = !m_pendingAction.isEmpty();
             setSelected(wr, true);
-            onCopy();
+            if (!hadPending)
+                onCopy();
         }
     }
 }
@@ -2291,7 +2335,7 @@ void CaptureOverlay::startTextEdit(const QPoint& at)
     f.setPixelSize(fontPxFor(m_annoWidth));
     m_textEdit->setFont(f);
     m_textEdit->setStyleSheet(QStringLiteral(
-        "background:#FFFFFF; border:1px solid #2D88FF; border-radius:2px; padding:2px 4px;"));
+        "background:#FFFFFF; color:#2A2F36; border:1px solid #2F7CF6; border-radius:4px; padding:2px 4px;"));
     // 编辑框左移边框+内边距（1+4），使输入文字与提交后文字位置对齐；
     // 宽度钳制屏内，靠右边缘时不再溢出屏幕。
     const int editX = qBound(0, at.x() - 5, qMax(0, width() - 44));
@@ -2458,6 +2502,7 @@ void CaptureOverlay::keyPressEvent(QKeyEvent* e)
         if (m_state == State::Dragging) {
             if (m_hasPrevSel) {
                 m_hasPrevSel = false;
+                m_suppressPendingOnce = true;
                 setSelected(m_prevSel); // 恢复重新框选前的选区与标注
             } else {
                 m_state = State::Idle;
@@ -2476,7 +2521,14 @@ void CaptureOverlay::keyPressEvent(QKeyEvent* e)
     case Qt::Key_Return:
     case Qt::Key_Enter:
         if (m_state == State::Selected) {
-            onCopy();
+            // 待执行模式（截图识别/翻译等选区太薄未自动触发）：Enter 确认执行
+            if (!m_pendingAction.isEmpty()) {
+                const QString action = m_pendingAction;
+                m_pendingAction.clear();
+                runExtraAction(action);
+            } else {
+                onCopy();
+            }
             return;
         }
         break;
@@ -2564,12 +2616,33 @@ void CaptureOverlay::setSelected(const QRect& r, bool clearAnnos)
     }
     m_state = State::Selected;
     m_sel = r.normalized().intersected(rect());
+    const bool toolbarWasHidden = !m_toolbar->isVisible();
     m_toolbar->show();
     m_toolbar->adjustSize();
     m_sizeLabel->show();
     placeToolbar();
+    if (toolbarWasHidden) {
+        // 工具栏入场：上浮 8px + 轻微过冲（200ms），只在首次出现时播
+        const QPoint target = m_toolbar->pos();
+        auto* rise = new QPropertyAnimation(m_toolbar, "pos", m_toolbar);
+        rise->setDuration(200);
+        rise->setStartValue(target + QPoint(0, 8));
+        rise->setEndValue(target);
+        rise->setEasingCurve(QEasingCurve::OutBack);
+        rise->start(QAbstractAnimation::DeleteWhenStopped);
+    }
     setFocus();
     update();
+    // 待执行动作：选区成立后自动执行（只跑一次）。Esc 恢复旧选区
+    // 不是新确认，抑制一次，避免取消拖拽反而触发识别。
+    const bool suppress = m_suppressPendingOnce;
+    m_suppressPendingOnce = false;
+    if (!suppress && !m_pendingAction.isEmpty()
+        && m_sel.width() > 8 && m_sel.height() > 8) {
+        const QString action = m_pendingAction;
+        m_pendingAction.clear();
+        QTimer::singleShot(60, this, [this, action] { runExtraAction(action); });
+    }
 }
 
 // ---------------------------------------------------------------- 动作

@@ -12,6 +12,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QCursor>
+#include <QGraphicsOpacityEffect>
 #include <QGuiApplication>
 #include <QLabel>
 #include <QMenu>
@@ -27,7 +28,9 @@
 #include <QNetworkProxy>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QPointer>
 #include <QProcess>
+#include <QPropertyAnimation>
 #include <QPushButton>
 #include <QRandomGenerator>
 #include <QStandardPaths>
@@ -38,25 +41,30 @@
 
 namespace {
 
-// 局部 QSS：与精灵小窗同色系（#EDF5F7 底、白卡、#1488A6 强调）。
+// 局部 QSS：B 浅色现代扁平（底 #F6F7F9、白卡发丝线 #E5E8EE、强调蓝
+// #2F7CF6、选中浅蓝 #E8F1FE；圆角输入 8 / 卡片 14 / 弹窗 20）。
 // 全局 UiStyle 已覆盖大部分控件，这里只补本模块的卡片与选择题按钮，
 // 使卡片/面板脱离全局样式单独嵌入时也不走样。
 const char* kVocabStyle = R"(
-QWidget#vocabRoot { background: #F2F6F8; }
+QWidget#vocabRoot { background: #F6F7F9; }
 QWidget#vocabRoot[shellEmbedded="true"] { background: transparent; }
-QFrame#vocabCard { background: #FFFFFF; border: 1px solid #E3EAEE; border-radius: 10px; }
+QWidget#vocabRoot[popup="true"] { background: #F6F7F9; border: 1px solid #E5E8EE; border-radius: 20px; }
+QFrame#vocabCard { background: #FFFFFF; border: 1px solid #E5E8EE; border-radius: 14px; }
 QFrame#vocabCard QLabel { background: transparent; }
-QListWidget { background: #FFFFFF; border: 1px solid #E2EBEF; border-radius: 9px; padding: 4px; outline: 0; }
-QListWidget::item { padding: 5px 8px; border-radius: 6px; }
-QListWidget::item:hover { background: rgba(20, 136, 166, 0.06); }
-QListWidget::item:selected { background: rgba(20, 136, 166, 0.14); color: #0F7791; }
-QLabel#vocabWord { font-size: 22px; font-weight: 700; color: #14232B; }
-QLabel#vocabPhonetic { font-size: 13px; color: #6E828C; }
-QLabel#vocabBody { font-size: 13px; color: #24363F; }
-QLabel#vocabMuted { font-size: 12px; color: #7E939E; }
-QPushButton#vocabChoice { text-align: left; padding: 7px 10px; }
-QPushButton#vocabChoice[correct="true"] { background: #E4F3E8; border-color: #6FBF87; color: #1E6B3A; }
-QPushButton#vocabChoice[wrong="true"] { background: #FBE9E9; border-color: #E08A8A; color: #9B2C2C; }
+QListWidget { background: #FFFFFF; border: none; border-radius: 14px; padding: 4px; outline: 0; }
+QListWidget::item { padding: 8px 12px; border-radius: 8px; color: #1F2430; }
+QListWidget::item:hover { background: #F0F3F8; }
+QListWidget::item:selected { background: #E8F1FE; color: #1F66D6; }
+QLabel#vocabWord { font-size: 24px; font-weight: 700; color: #1F2430; }
+QLabel#vocabPhonetic { font-size: 13px; color: #8A93A3; }
+QLabel#vocabBody { font-size: 13px; color: #2A2F3A; }
+QLabel#vocabMuted { font-size: 12px; color: #9AA3B2; }
+QLineEdit { background: #F6F7F9; border: 1px solid #E5E8EE; border-radius: 8px; padding: 8px 12px; color: #1F2430; }
+QLineEdit:focus { background: #FFFFFF; border: 1px solid #2F7CF6; }
+QPushButton#vocabChoice { text-align: left; padding: 10px 12px; background: #EEF0F4; border: none; border-radius: 8px; color: #1F2430; }
+QPushButton#vocabChoice:hover { background: #E4E8EF; }
+QPushButton#vocabChoice[correct="true"] { background: #E3F4E9; color: #177245; }
+QPushButton#vocabChoice[wrong="true"] { background: #FDECEC; color: #B42318; }
 )";
 
 QLabel* bodyLabel(const QString& text, QWidget* parent)
@@ -437,6 +445,7 @@ DictionaryCard::DictionaryCard(const AppSettings* settings, VocabStore* store,
     , m_nam(new QNetworkAccessManager(this))
 {
     setObjectName(QStringLiteral("vocabRoot"));
+    setProperty("shellEmbedded", true); // 弹窗/嵌入时底色由外层给，卡片自带白底
     setStyleSheet(QString::fromUtf8(kVocabStyle));
     buildUi();
     clearCard();
@@ -457,16 +466,17 @@ void DictionaryCard::setStore(VocabStore* store)
 void DictionaryCard::buildUi()
 {
     auto* outer = new QVBoxLayout(this);
-    outer->setContentsMargins(10, 10, 10, 10);
+    outer->setContentsMargins(0, 0, 0, 0);
     QFrame* card = vocabCard(this);
     outer->addWidget(card);
     auto* lay = new QVBoxLayout(card);
-    lay->setContentsMargins(14, 12, 14, 12);
-    lay->setSpacing(7);
+    lay->setContentsMargins(16, 16, 16, 16);
+    lay->setSpacing(8);
 
     // 头部两行：第一行单词+音标+来源，第二行发音/收藏右对齐。
     // 单行挤排时按钮与长单词互相挤压截断，两行后各种长度都完整。
     auto* head = new QHBoxLayout;
+    head->setSpacing(8);
     m_wordLabel = new QLabel(card);
     m_wordLabel->setObjectName(QStringLiteral("vocabWord"));
     m_wordLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -483,6 +493,7 @@ void DictionaryCard::buildUi()
     lay->addLayout(head);
 
     auto* actions = new QHBoxLayout;
+    actions->setSpacing(8);
     m_speakBtn = UiStyle::ghostButton(QStringLiteral("发音"), card);
     m_speakBtn->setToolTip(QStringLiteral("朗读这个单词（系统语音合成）"));
     m_collectBtn = UiStyle::primaryButton(QStringLiteral("收藏到生词本"), card);
@@ -888,8 +899,8 @@ VocabPanel::VocabPanel(VocabStore* store, const AppSettings* settings, QWidget* 
 void VocabPanel::buildUi()
 {
     auto* outer = new QVBoxLayout(this);
-    outer->setContentsMargins(18, 8, 18, 14);
-    outer->setSpacing(10);
+    outer->setContentsMargins(16, 8, 16, 16);
+    outer->setSpacing(12);
 
     m_statsLabel = UiStyle::section(QString(), this);
     outer->addWidget(m_statsLabel);
@@ -898,9 +909,10 @@ void VocabPanel::buildUi()
     QFrame* listCard = vocabCard(this);
     outer->addWidget(listCard, 1);
     auto* listLay = new QVBoxLayout(listCard);
-    listLay->setContentsMargins(12, 10, 12, 10);
-    listLay->setSpacing(7);
+    listLay->setContentsMargins(16, 12, 16, 16);
+    listLay->setSpacing(8);
     auto* searchRow = new QHBoxLayout;
+    searchRow->setSpacing(8);
     m_searchEdit = new QLineEdit(listCard);
     m_searchEdit->setPlaceholderText(QStringLiteral("搜索单词 / 释义 / 原句"));
     m_searchEdit->setClearButtonEnabled(true);
@@ -922,9 +934,10 @@ void VocabPanel::buildUi()
     QFrame* reviewCard = vocabCard(this);
     outer->addWidget(reviewCard);
     auto* revLay = new QVBoxLayout(reviewCard);
-    revLay->setContentsMargins(12, 10, 12, 10);
-    revLay->setSpacing(7);
+    revLay->setContentsMargins(16, 12, 16, 16);
+    revLay->setSpacing(8);
     auto* revHead = new QHBoxLayout;
+    revHead->setSpacing(8);
     revHead->addWidget(UiStyle::section(QStringLiteral("生词复习"), reviewCard));
     m_modeCombo = new QComboBox(reviewCard);
     m_modeCombo->addItem(QStringLiteral("翻卡（遮释义）"),
@@ -949,6 +962,7 @@ void VocabPanel::buildUi()
     revLay->addWidget(m_cardAnswerLabel);
 
     auto* spellRow = new QHBoxLayout;
+    spellRow->setSpacing(8);
     m_spellingEdit = new QLineEdit(reviewCard);
     m_spellingEdit->setPlaceholderText(QStringLiteral("根据释义拼出这个单词"));
     m_checkBtn = UiStyle::primaryButton(QStringLiteral("检查拼写"), reviewCard);
@@ -959,7 +973,7 @@ void VocabPanel::buildUi()
     m_choiceBox = new QWidget(reviewCard);
     auto* choiceLay = new QVBoxLayout(m_choiceBox);
     choiceLay->setContentsMargins(0, 0, 0, 0);
-    choiceLay->setSpacing(5);
+    choiceLay->setSpacing(8);
     for (int i = 0; i < 4; ++i) {
         auto* b = new QPushButton(m_choiceBox);
         b->setObjectName(QStringLiteral("vocabChoice"));
@@ -970,10 +984,12 @@ void VocabPanel::buildUi()
     revLay->addWidget(m_choiceBox);
 
     auto* gradeRow = new QHBoxLayout;
+    gradeRow->setSpacing(8);
     m_revealBtn = UiStyle::ghostButton(QStringLiteral("显示释义"), reviewCard);
     m_gradeBox = new QWidget(reviewCard);
     auto* gradeLay = new QHBoxLayout(m_gradeBox);
     gradeLay->setContentsMargins(0, 0, 0, 0);
+    gradeLay->setSpacing(8);
     m_unknownBtn = UiStyle::ghostButton(QStringLiteral("不认识"), m_gradeBox);
     m_fuzzyBtn = UiStyle::ghostButton(QStringLiteral("模糊"), m_gradeBox);
     m_knowBtn = UiStyle::primaryButton(QStringLiteral("认识"), m_gradeBox);
@@ -1091,7 +1107,7 @@ void VocabPanel::refreshList()
                 : QStringLiteral("没有匹配「%1」的生词。").arg(m_searchEdit->text().trimmed()),
             m_list);
         item->setFlags(Qt::NoItemFlags);
-        item->setForeground(QColor(QStringLiteral("#8A9DA7")));
+        item->setForeground(QColor(QStringLiteral("#9AA3B2")));
         item->setTextAlignment(Qt::AlignCenter);
         item->setSizeHint(QSize(0, 56));
     }
@@ -1443,12 +1459,15 @@ QWidget* showDictionaryPopup(const QString& word, const QString& context,
     auto* popup = new QWidget(nullptr, Qt::Tool | Qt::FramelessWindowHint
                                            | Qt::WindowStaysOnTopHint);
     popup->setAttribute(Qt::WA_DeleteOnClose);
+    popup->setAttribute(Qt::WA_TranslucentBackground); // 弹窗圆角 20 外露
     popup->setObjectName(QStringLiteral("vocabRoot"));
+    popup->setProperty("popup", true);
     popup->setStyleSheet(QString::fromUtf8(kVocabStyle));
     auto* lay = new QVBoxLayout(popup);
-    lay->setContentsMargins(6, 6, 6, 6);
-    lay->setSpacing(4);
+    lay->setContentsMargins(16, 12, 16, 16);
+    lay->setSpacing(8);
     auto* head = new QHBoxLayout;
+    head->setSpacing(8);
     head->addWidget(UiStyle::section(QStringLiteral("查词"), popup));
     head->addStretch(1);
     auto* closeBtn = UiStyle::ghostButton(QStringLiteral("关闭"), popup);
@@ -1456,9 +1475,23 @@ QWidget* showDictionaryPopup(const QString& word, const QString& context,
     lay->addLayout(head);
     auto* card = new DictionaryCard(settings, store, popup);
     lay->addWidget(card);
-    QObject::connect(closeBtn, &QPushButton::clicked, popup, &QWidget::close);
+    const auto closePopup = [popup] {
+        // B 动效退出 130ms 后关闭
+        auto* eff = new QGraphicsOpacityEffect(popup);
+        eff->setOpacity(1.0);
+        popup->setGraphicsEffect(eff);
+        auto* anim = new QPropertyAnimation(eff, "opacity", popup);
+        anim->setDuration(130);
+        anim->setStartValue(1.0);
+        anim->setEndValue(0.0);
+        anim->setEasingCurve(QEasingCurve::OutCubic);
+        QObject::connect(anim, &QPropertyAnimation::finished, popup,
+                         &QWidget::close);
+        anim->start(QAbstractAnimation::DeleteWhenStopped);
+    };
+    QObject::connect(closeBtn, &QPushButton::clicked, popup, closePopup);
     auto* esc = new QShortcut(QKeySequence(Qt::Key_Escape), popup);
-    QObject::connect(esc, &QShortcut::activated, popup, &QWidget::close);
+    QObject::connect(esc, &QShortcut::activated, popup, closePopup);
 
     popup->setMinimumWidth(420);
     popup->setMaximumWidth(560);
@@ -1475,6 +1508,7 @@ QWidget* showDictionaryPopup(const QString& word, const QString& context,
     popup->show();
     popup->raise();
     popup->activateWindow();
+    UiStyle::fadeInWidget(popup, 180); // B 动效进入 180
     card->lookup(w, context);
     return popup;
 }

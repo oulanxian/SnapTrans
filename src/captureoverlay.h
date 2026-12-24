@@ -37,16 +37,23 @@ public:
     enum class Tool { Select, Rect, Ellipse, Line, Arrow, ArrowBoth, Pen, Highlight,
                       Mosaic, Text, Number, Eraser };
 
-    // OCR 识别与截图翻译各自打开独立的结果面板
+    // OCR 识别与截图翻译结果优先进精灵聊天气泡，不可用时回退独立结果面板
     CaptureOverlay(QScreen* screen, const AppSettings* settings,
                    QWidget* parent = nullptr);
 
     QImage cropSelection() const;  // 纯选区图像（物理像素，不含标注）
     QImage finalImage() const;     // 含全部标注的成品图
 
+    // 待执行动作：先框选，选区成立后自动执行（只跑一次）。
+    // 精灵外环 ratio/print/longcapture/gif/qr（dropper 走独立取色层）；
+    // 小窗「截图识别/截图翻译」ocr/translate：框选松手直接识别/翻译进气泡，
+    // 不再点工具栏 OCR/翻译钮。Esc 取消整个框选；选区太薄未触发时可
+    // 调整选区/Enter 确认执行，工具栏按钮仍保留作兜底。
+    void setPendingAction(const QString& action) { m_pendingAction = action; }
+
 signals:
     void finished();
-    // 截图工具栏的 OCR / 截图翻译：交给主控决定显示在桌面精灵小窗或独立结果面板
+    // 截图工具栏的 OCR / 截图翻译：交给主控转交精灵气泡（不可用回退结果面板）
     void ocrRequested(const QImage& image, const QPoint& atGlobal);
     void translateRequested(const QImage& image, const QPoint& atGlobal);
     // 贴图：交给主控创建 PinWindow 并接其 OCR/翻译信号（原位 atGlobal）
@@ -89,6 +96,10 @@ private:
 
     // --- UI ---
     void buildToolbar();
+    void buildMiniWheel();       // 精灵钮迷你轮盘（拆出的 6 个不常用功能）
+    void toggleMiniWheel();
+    void placeMiniWheel();
+    void runExtraAction(const QString& action); // 比例/打印/长截图/GIF/二维码/取色
     void placeToolbar();
     void updateColorButton();
     void updateUndoButtons();
@@ -194,9 +205,13 @@ private:
     QSize m_lockSize;            // 固定尺寸锁定（空=无）
     int m_nextNumber = 1;        // 步骤编号标注的下一个序号
     bool m_spaceHeld = false;    // 按住空格临时隐藏全部标注预览原图
-    QToolButton* m_ratioBtn = nullptr;
+    QToolButton* m_ratioBtn = nullptr;   // 已拆到迷你轮盘，不在工具栏
     QToolButton* m_numberBtn = nullptr;
     QToolButton* m_eraserBtn = nullptr;
+    QToolButton* m_spriteBtn = nullptr;  // 工具栏精灵钮：展开迷你轮盘
+    QWidget* m_miniWheel = nullptr;      // 迷你轮盘面板（工具栏上方弹出）
+    QString m_pendingAction;             // 待执行动作（选区成立后跑，见 setPendingAction）
+    bool m_suppressPendingOnce = false;  // Esc 恢复旧选区时不误触发待执行动作
 
     static constexpr int kHandleSize = 8;
 };

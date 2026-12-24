@@ -382,7 +382,7 @@ HistoryPanel::HistoryPanel(CaptureHistory* history, QWidget* parent)
     auto* emptyIcon = new QLabel(m_emptyCard);
     emptyIcon->setAlignment(Qt::AlignCenter);
     emptyIcon->setPixmap(UiStyle::lineIcon(QStringLiteral("camera"),
-                                           UiStyle::accentColor(), 36)
+                                           QColor(0x2F, 0x7C, 0xF6), 36) // B 蓝
                              .pixmap(36, 36));
     emptyIcon->setStyleSheet(QStringLiteral("background: transparent;"));
     auto* emptyTitle = new QLabel(QStringLiteral("还没有截图历史"), m_emptyCard);
@@ -548,7 +548,7 @@ QFrame* HistoryPanel::makeCard(const CaptureHistory::Entry& entry)
         auto* b = new QPushButton(actions);
         b->setProperty("cardAction", true);
         b->setFixedSize(24, 24);
-        b->setIcon(UiStyle::lineIcon(icon, QColor(), 14));
+        b->setIcon(UiStyle::lineIcon(icon, QColor(0x2A, 0x2F, 0x36), 14)); // B 墨色
         b->setIconSize(QSize(14, 14));
         b->setCursor(Qt::PointingHandCursor);
         b->setFocusPolicy(Qt::NoFocus);
@@ -719,18 +719,20 @@ void HistoryPanel::keyPressEvent(QKeyEvent* event)
 void HistoryPanel::showCardMenu(const QPoint& globalPos)
 {
     QMenu menu(this);
-    menu.addAction(UiStyle::lineIcon(QStringLiteral("copy")),
+    UiStyle::styleMenu(&menu, false); // B 白卡菜单、选中浅蓝
+    const QColor ink(0x2A, 0x2F, 0x36);
+    menu.addAction(UiStyle::lineIcon(QStringLiteral("copy"), ink),
                    QStringLiteral("复制"), this, &HistoryPanel::copySelected);
-    menu.addAction(UiStyle::lineIcon(QStringLiteral("save")),
+    menu.addAction(UiStyle::lineIcon(QStringLiteral("save"), ink),
                    QStringLiteral("保存…"), this, &HistoryPanel::saveSelected);
     menu.addSeparator();
-    menu.addAction(UiStyle::lineIcon(QStringLiteral("scan")),
+    menu.addAction(UiStyle::lineIcon(QStringLiteral("scan"), ink),
                    QStringLiteral("重新 OCR"), this, &HistoryPanel::ocrSelected);
-    menu.addAction(UiStyle::lineIcon(QStringLiteral("translate")),
+    menu.addAction(UiStyle::lineIcon(QStringLiteral("translate"), ink),
                    QStringLiteral("重新翻译"), this,
                    &HistoryPanel::translateSelected);
     menu.addSeparator();
-    menu.addAction(UiStyle::lineIcon(QStringLiteral("trash")),
+    menu.addAction(UiStyle::lineIcon(QStringLiteral("trash"), ink),
                    QStringLiteral("删除"), this, &HistoryPanel::deleteSelected);
     menu.exec(globalPos);
 }

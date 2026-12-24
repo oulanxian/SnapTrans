@@ -35,12 +35,12 @@ TextTranslateDialog::TextTranslateDialog(const AppSettings* settings, QWidget* p
 {
     setProperty("appWindow", true);
     setWindowTitle(QStringLiteral("SnapTrans · 文字翻译"));
-    resize(1000, 650);
-    setMinimumSize(760, 500);
+    resize(1120, 740); // 原文/译文框加大：窗口同步放大
+    setMinimumSize(820, 560);
     if (QScreen* sc = QGuiApplication::primaryScreen()) { // 小屏钳制
         const QRect avail = sc->availableGeometry();
-        setMinimumSize(qMin(760, avail.width()), qMin(500, avail.height()));
-        resize(qMin(1000, avail.width()), qMin(650, avail.height()));
+        setMinimumSize(qMin(820, avail.width()), qMin(560, avail.height()));
+        resize(qMin(1120, avail.width()), qMin(740, avail.height()));
     }
 
     // ---------------- 无边框圆角外壳：标题栏承载标题/说明/引擎徽标 ----------------
@@ -55,13 +55,13 @@ TextTranslateDialog::TextTranslateDialog(const AppSettings* settings, QWidget* p
     content->setObjectName(QStringLiteral("windowContent"));
     shell->body()->addWidget(content);
     auto* root = new QVBoxLayout(content);
-    root->setContentsMargins(18, 8, 18, 14);
-    root->setSpacing(10);
+    root->setContentsMargins(16, 8, 16, 16);
+    root->setSpacing(12);
 
     // ---------------- 语言栏 ----------------
     auto* langCard = UiStyle::card(content);
     auto* langRow = new QHBoxLayout(langCard);
-    langRow->setContentsMargins(12, 8, 12, 8);
+    langRow->setContentsMargins(16, 8, 16, 8);
     langRow->setSpacing(8);
 
     langRow->addWidget(UiStyle::section(QStringLiteral("源语言"), langCard));
@@ -72,7 +72,7 @@ TextTranslateDialog::TextTranslateDialog(const AppSettings* settings, QWidget* p
     m_srcLang->setMinimumWidth(140);
     langRow->addWidget(m_srcLang);
 
-    auto* swapBtn = new QPushButton(QStringLiteral("⇄ 交换"), langCard);
+    auto* swapBtn = UiStyle::iconButton(QStringLiteral("sync"), QStringLiteral("交换"), QStringLiteral("交换源语言与目标语言"), langCard);
     swapBtn->setToolTip(QStringLiteral("交换源语言与目标语言，并把译文放回原文框"));
     langRow->addWidget(swapBtn);
 
@@ -105,11 +105,11 @@ TextTranslateDialog::TextTranslateDialog(const AppSettings* settings, QWidget* p
     // ---------------- 原文 / 译文 ----------------
     auto* split = new QSplitter(Qt::Horizontal, content);
     split->setChildrenCollapsible(false);
-    split->setHandleWidth(10);
+    split->setHandleWidth(12);
 
     auto* left = UiStyle::card(split);
     auto* leftLay = new QVBoxLayout(left);
-    leftLay->setContentsMargins(12, 10, 12, 12);
+    leftLay->setContentsMargins(16, 12, 16, 16);
     leftLay->setSpacing(8);
     auto* leftHead = new QHBoxLayout;
     leftHead->setSpacing(8);
@@ -125,7 +125,7 @@ TextTranslateDialog::TextTranslateDialog(const AppSettings* settings, QWidget* p
 
     auto* right = UiStyle::card(split);
     auto* rightLay = new QVBoxLayout(right);
-    rightLay->setContentsMargins(12, 10, 12, 12);
+    rightLay->setContentsMargins(16, 12, 16, 16);
     rightLay->setSpacing(8);
     auto* rightHead = new QHBoxLayout;
     rightHead->setSpacing(8);
@@ -143,13 +143,13 @@ TextTranslateDialog::TextTranslateDialog(const AppSettings* settings, QWidget* p
     split->addWidget(right);
     split->setStretchFactor(0, 1);
     split->setStretchFactor(1, 1);
-    split->setSizes({440, 440});
+    split->setSizes({520, 520}); // 双栏输入/输出加宽
 
     // 对照双栏页：每行一段原文/译文，行高按较长一段自适应，
     // 单滚动条天然同步（不会出现两栏滚动错位）
     auto* compareCard = UiStyle::card(content);
     auto* compareLay = new QVBoxLayout(compareCard);
-    compareLay->setContentsMargins(12, 10, 12, 12);
+    compareLay->setContentsMargins(16, 12, 16, 16);
     compareLay->setSpacing(8);
     auto* compareHead = new QHBoxLayout;
     compareHead->setSpacing(8);
@@ -167,7 +167,15 @@ TextTranslateDialog::TextTranslateDialog(const AppSettings* settings, QWidget* p
     m_compare->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_compare->setSelectionMode(QAbstractItemView::NoSelection);
     m_compare->setWordWrap(true);
-    m_compare->setShowGrid(true);
+    m_compare->setShowGrid(false);
+    m_compare->setAlternatingRowColors(true);
+    m_compare->setStyleSheet(QStringLiteral(
+        "QTableWidget{background:#FFFFFF;alternate-background-color:#F6F7F9;"
+        "border:1px solid #E5E8EE;border-radius:8px;color:#1F2430;outline:0;}"
+        "QTableWidget::item{padding:8px;border:none;}"
+        "QTableWidget::item:selected{background:#E8F1FE;color:#1F2430;}"
+        "QHeaderView::section{background:#F6F7F9;color:#68707D;border:none;"
+        "border-bottom:1px solid #E5E8EE;padding:8px;font-weight:600;}"));
     compareLay->addWidget(m_compare, 1);
 
     m_stack = new QStackedWidget(content);
@@ -185,7 +193,13 @@ TextTranslateDialog::TextTranslateDialog(const AppSettings* settings, QWidget* p
     auto* btnRow = new QHBoxLayout;
     btnRow->setSpacing(8);
     m_translateBtn = UiStyle::primaryButton(QStringLiteral("翻译  Ctrl+Enter"), content);
+    m_translateBtn->setIcon(UiStyle::lineIcon(QStringLiteral("translate"),
+                                              Qt::white, 20));
+    m_translateBtn->setIconSize(QSize(16, 16));
     m_copyBtn = new QPushButton(QStringLiteral("复制译文"), content);
+    m_copyBtn->setIcon(UiStyle::lineIcon(QStringLiteral("copy"),
+                                         QColor(0x3D, 0x44, 0x52), 20));
+    m_copyBtn->setIconSize(QSize(16, 16));
     m_copyBtn->setToolTip(QStringLiteral("把译文复制到剪贴板"));
     m_copyBtn->setEnabled(false);
     m_copyCompareBtn = new QPushButton(QStringLiteral("复制对照"), content);
@@ -196,6 +210,9 @@ TextTranslateDialog::TextTranslateDialog(const AppSettings* settings, QWidget* p
     auto* clearBtn = UiStyle::ghostButton(QStringLiteral("清空"), content);
     clearBtn->setToolTip(QStringLiteral("清空原文与译文"));
 
+    for (QPushButton* b : {m_translateBtn, m_copyBtn, m_copyCompareBtn,
+                           pasteBtn, clearBtn})
+        b->setMinimumHeight(40);
     btnRow->addWidget(m_translateBtn);
     btnRow->addWidget(m_copyBtn);
     btnRow->addWidget(m_copyCompareBtn);
@@ -478,7 +495,7 @@ void TextTranslateDialog::onTranslated(const QString& src, const QString& text)
                               ? m_glossary.applyAfter(text, &glossaryReplaced)
                               : text;
     m_output->setPlainText(fixed);
-    UiStyle::fadeInWidget(m_output, 190); // 译文出现轻淡入
+    UiStyle::fadeInWidget(m_output, 180); // 译文出现轻淡入
     m_outputCount->setText(QStringLiteral("%1 字").arg(fixed.size()));
     m_copyBtn->setEnabled(!fixed.isEmpty());
     m_copyCompareBtn->setEnabled(!fixed.isEmpty()
@@ -679,7 +696,7 @@ void TextTranslateDialog::setCompareMode(bool on)
         return;
     m_stack->setCurrentIndex(on ? 1 : 0);
     if (QWidget* page = m_stack->currentWidget())
-        UiStyle::fadeInWidget(page, 170); // 切换编辑/对照时淡入
+        UiStyle::fadeInWidget(page, 180); // 切换编辑/对照时淡入
     if (on) {
         refreshCompare();
         if (m_output->toPlainText().trimmed().isEmpty())

@@ -12,7 +12,8 @@ class QEnterEvent;
 class QFrame;
 class QLabel;
 class QListWidget;
-class QMenu;
+class QMouseEvent;
+class QMoveEvent;
 class QPlainTextEdit;
 class QPushButton;
 class QStackedWidget;
@@ -37,12 +38,32 @@ public:
     void openPanel();
     void collapsePanel();
     bool isPanelOpen() const;
+
+    // ---- 聊天气泡结果窗（截图选区 OCR / 翻译直达气泡，不必打开完整面板）----
+    // 截图流程接口：kind 取 Ocr / Translate / Info / Error，或字符串
+    // "ocr" / "translate" / "info" / "error"（未知值按 Info）。
+    // title 为空时按 kind 给默认标题；text 可选中复制、长文本滚动/展开；
+    // 气泡跟随精灵、贴边自动翻转不超屏。原结果面板入口保留不变，
+    // 气泡内「完整面板」即打开小窗并定位到对应页。
+    enum class BubbleKind { Ocr, Translate, Info, Error };
+    void showBubbleResult(const QString& title, const QString& text,
+                          BubbleKind kind = BubbleKind::Info);
+    void showBubbleResult(const QString& title, const QString& text,
+                          const QString& kind);
+    void hideBubble();
+    bool isBubbleVisible() const;
     void refreshSettings();                    // 设置重载后刷新模型标识、引擎与目标语言
     // 生词本（总控持有）：注入后小窗文本区双击/右键可划词查词并收藏
     void setVocabStore(VocabStore* store);
 
     void recognizeClipboard();                 // OCR 剪贴板图片，结果直接显示在小窗 OCR 页
     void recognizeImage(const QImage& image, bool thenTranslate); // 截图 OCR / 截图翻译 → 小窗
+
+    // 截图选区 → 聊天气泡（不展开小窗）：thenTranslate=false 只 OCR 出气泡；
+    // true 为 OCR 后翻译，气泡出原文 + 译文。返回 true = 已接单（气泡先出
+    // 「识别中…」再出结果）；false = 不可用（图片为空 / 精灵未显示 / 正在
+    // 识别 / 翻译引擎未配置），且保证没有启动任何识别，调用方可回退面板。
+    Q_INVOKABLE bool recognizeImageInBubble(const QImage& image, bool thenTranslate);
 
 signals:
     void screenshotRequested();
@@ -57,15 +78,20 @@ signals:
     //   "translate" 翻译（文字翻译窗口）
     //   "history"   历史（由总控/集成方接历史窗口；精灵自身不打开）
     //   "settings"  设置
+    //   "ocr-shot" / "translate-shot"  小窗截图识别/截图翻译：框选松手直接执行
     // 注意：轮盘只发本信号，不再叠加发上面的旧信号，避免总控双重触发；
     // 旧信号保留给其他入口（如后续菜单）使用。
     void actionRequested(const QString& action);
+    // 气泡内「完整面板」：携带本次截图与模式，请总控打开完整结果面板；
+    // 无连接时精灵自行打开小窗对应页（结果已同步填入小窗）。
+    void bubblePanelRequested(const QImage& image, bool thenTranslate);
 
 protected:
     void paintEvent(QPaintEvent* e) override;
     void mousePressEvent(QMouseEvent* e) override;
     void mouseMoveEvent(QMouseEvent* e) override;
     void mouseReleaseEvent(QMouseEvent* e) override;
+    void moveEvent(QMoveEvent* e) override; // 气泡跟随精灵位置
     void contextMenuEvent(QContextMenuEvent* e) override;
     void enterEvent(QEnterEvent* e) override;
     void leaveEvent(QEvent* e) override;
@@ -78,6 +104,12 @@ private:
     enum class DockEdge { None, Left, Right, Top, Bottom };
 
     void buildPanel();
+    void buildBubble();
+    void positionBubble();
+    void updateBubble(const QString& title, const QString& text, BubbleKind kind);
+    void setBubbleBusy(bool busy);
+    void recognizeImageInternal(const QImage& image, bool thenTranslate, bool inBubble);
+    void hidePanelNow();
     QWidget* buildOcrPage();
     QWidget* buildTranslatePage();
     void placeDefault();
@@ -148,6 +180,26 @@ private:
     // 共用
     QLabel* m_status = nullptr;
     QLabel* m_statusDot = nullptr;             // 状态条左侧色点（错误变红）
+
+    // 聊天气泡结果窗（懒构建，见 showBubbleResult）
+    QWidget* m_bubble = nullptr;
+    QWidget* m_bubbleCard = nullptr;
+    bool m_bubbleAnimating = false;
+    QLabel* m_bubbleTitle = nullptr;
+    QLabel* m_bubbleBadge = nullptr;
+    QLabel* m_bubbleHint = nullptr;
+    QPlainTextEdit* m_bubbleText = nullptr;
+    QPushButton* m_bubbleExpandBtn = nullptr;
+    BubbleKind m_bubbleKind = BubbleKind::Info;
+    bool m_bubbleOpen = false;
+    bool m_bubbleExpanded = false;
+    QImage m_bubbleImage;                      // 本次气泡截图（完整面板入口用）
+    bool m_bubbleThenTranslate = false;
+    bool m_bubbleAwaitingOcr = false;
+    bool m_bubbleAwaitingTranslate = false;
+    QString m_bubbleOriginal;                  // 翻译气泡的原文（拼原文+译文）
+    QPushButton* m_bubbleCopyBtn = nullptr;
+    QPushButton* m_bubbleCollectBtn = nullptr;
     Translator* m_translator = nullptr;
     QTimer* m_debounce = nullptr;              // 改原文后防抖自动重译
 

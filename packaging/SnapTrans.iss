@@ -1,6 +1,6 @@
 ; Inno Setup script for SnapTrans (Windows). Version injected by CI: /DMyAppVersion=x.y.z
 #ifndef MyAppVersion
-  #define MyAppVersion "0.2.0"
+  #define MyAppVersion "1.0.0"
 #endif
 [Setup]
 AppId={{8F3B2C4A-9D1E-4A6B-8C2D-5E7F0A1B3C4D}

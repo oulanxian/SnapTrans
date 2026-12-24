@@ -42,8 +42,8 @@ public:
     void showMainWindow();
 
     // 截图后动作链执行入口（供集成调用）：截图流程拿到最终图后调用一次，
-    // 按设置 captureActionCopy/Ocr/Pin/Save 依次执行自动复制 / OCR（进精灵
-    // 小窗，未启用精灵时弹 OCR 结果面板）/ 贴图（鼠标位置）/ 存文件
+    // 按设置 captureActionCopy/Ocr/Pin/Save 依次执行自动复制 / OCR（优先进
+    // 精灵聊天气泡，气泡不可用时弹 OCR 结果面板）/ 贴图（鼠标位置）/ 存文件
     // （resolvedSaveDir，Snap_时间戳.png，托盘提示结果）。四项默认全关，
     // 未开启时本函数为 no-op，不改变原有截图行为。
     // CaptureOverlay 完成点经 captureCompleted 信号调用（带 source 跳过
@@ -76,6 +76,9 @@ private slots:
     void colorPickRequested();
     void syncNowRequested();
     void quitApp();
+    // 精灵气泡「打开面板」入口（气泡不可用/用户要完整面板时）：原 OCR/翻译
+    // 结果面板不删，气泡侧发 bubblePanelRequested(QImage,bool) 即接到这里。
+    void openResultPanel(const QImage& image, bool thenTranslate);
 
 private:
     static QString withHotkey(const QString& text, const QString& key);
@@ -86,10 +89,10 @@ private:
     void applyProxy();     // 全局系统代理
     void showTextDialog(); // 创建（如有需要）并显示文字翻译窗口
     void showOcrDialog();  // 创建（如有需要）并显示 OCR 提取窗口
-    void startSnipOverlay();   // 立即进入框选截图（原 snipRequested 主体）
+    void startSnipOverlay(const QString& pendingAction = QString()); // 立即框选；pendingAction 为精灵外环动作，选区成立后自动执行
     void silentCaptureNow();   // 立即静默全屏截图存文件 + 托盘提示 + 动作链（跳过存文件）
-    void beginCapture(bool silent); // 延时设置 >0 时先倒计时浮层，否则直接执行
-    void startCountdown(bool silent);
+    void beginCapture(bool silent, const QString& pendingAction = QString()); // 延时设置 >0 时先倒计时浮层，否则直接执行
+    void startCountdown(bool silent, const QString& pendingAction = QString());
     void cancelCountdown();
     void finishCountdown();
     // 存 PNG 到目录（Snap_yyyyMMdd_HHmmss_zzz.png），成功返回完整路径，失败返回空并填 error
@@ -101,6 +104,14 @@ private:
                             const QString& source, const QPoint& at);
     void handleOcrImage(const QImage& image, const QPoint& at);
     void handleTranslateImage(const QImage& image, const QPoint& at);
+    // 截图 OCR/翻译优先进精灵聊天气泡：精灵启用时动态调用其
+    // Q_INVOKABLE bool recognizeImageInBubble(const QImage&, bool)
+    // （thenTranslate=false 只 OCR、true OCR 后翻译，结果出在气泡里、
+    // 不展开小窗；返回 false=气泡不可用/未接单）。接口尚不存在、精灵
+    // 未启用或返回 false 时返回 false，调用方回退原结果面板。
+    bool trySpriteBubble(const QImage& image, bool thenTranslate);
+    void openResultPanelAt(const QImage& image, bool thenTranslate,
+                           const QPoint& at);
     PinWindow* pinAndWire(const QImage& image, const QPoint& at);
     void startLongCapture(const QRect& selectionGlobal, QScreen* screen);
     void startGifRecord(const QRect& selectionGlobal, QScreen* screen);
@@ -142,4 +153,5 @@ private:
     QTimer* m_countdownTimer = nullptr;
     int m_countdownLeft = 0;
     bool m_countdownSilent = false;     // 倒计时结束后走静默还是框选
+    QString m_countdownPending;         // 倒计时后框选的待执行动作（ocr/translate 等）
 };

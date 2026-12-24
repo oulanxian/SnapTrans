@@ -30,12 +30,15 @@
 #include <QLabel>
 #include <QLinearGradient>
 #include <QListWidget>
+#include <QMetaMethod>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPlainTextEdit>
+#include <QMoveEvent>
 #include <QPointer>
+#include <QRegularExpression>
 #include <QPropertyAnimation>
 #include <QPushButton>
 #include <QRadialGradient>
@@ -58,8 +61,16 @@ namespace {
 
 constexpr int kFaceWidth = 100;
 constexpr int kFaceHeight = 128;
-constexpr int kPanelWidth = 400;
-constexpr int kPanelHeight = 604;
+// B 浅色现代扁平令牌：底 #F6F7F9 / 白卡发丝线 #E5E8EE / 强调蓝 #2F7CF6 /
+// 选中浅蓝 #E8F1FE；圆角输入 8、卡片 14、弹窗 20；间距 4/8/12/16/24。
+// 全局 QSS 由 UiStyle 提供，这里自绘（轮盘/分段/精灵光环）用同一组色值。
+const QColor kAccent(0x2F, 0x7C, 0xF6);
+const QColor kAccentDark(0x1F, 0x66, 0xD6);
+const QColor kHairline(0xE5, 0xE8, 0xEE);
+const QColor kInkText(0x1F, 0x24, 0x30);
+const QColor kMutedText(0x8A, 0x93, 0xA3);
+constexpr int kPanelWidth = 440;
+constexpr int kPanelHeight = 760;
 constexpr int kMaxTranslateChars = 5000;
 
 QString lineCharStats(const QString& t)
@@ -142,7 +153,7 @@ QPixmap makeAvatar(const QPixmap& sprite, int size)
     QPainterPath clip;
     clip.addEllipse(out.rect());
     p.setClipPath(clip);
-    p.fillRect(out.rect(), QColor(0xE3, 0xF1, 0xF8));
+    p.fillRect(out.rect(), QColor(0xEA, 0xF2, 0xFE)); // B 浅蓝头像底
     if (!sprite.isNull()) {
         // 头部（含龙角与耳饰）在原图左上区域
         const qreal sx = sprite.width() / 1247.0;
@@ -151,7 +162,7 @@ QPixmap makeAvatar(const QPixmap& sprite, int size)
         p.drawPixmap(out.rect(), sprite, head.intersected(sprite.rect()));
     }
     p.setClipping(false);
-    p.setPen(QPen(QColor(0xB9, 0xD9, 0xEA), 2.0));
+    p.setPen(QPen(QColor(0xDC, 0xE6, 0xF2), 2.0));
     p.setBrush(Qt::NoBrush);
     p.drawEllipse(out.rect().adjusted(1, 1, -1, -1));
     out.setDevicePixelRatio(2.0);
@@ -159,101 +170,40 @@ QPixmap makeAvatar(const QPixmap& sprite, int size)
 }
 
 // ---------------------------------------------------------------- 线性图标
-// 统一线宽、圆角端点的蓝青线性图标（QPainter 绘制，2 倍图保证高 DPI 清晰）
-enum class IconKind { Scan, Camera, Clipboard, Copy, Download, Trash, Globe, Gear, ChevronDown, History };
+// 2026-12-24 图标定版：精灵小窗/轮盘不再自绘一套，统一走
+// UiStyle::lineIcon（24 网格 / 2.0 线宽，与工具栏、设置同一字形语言）。
+enum class IconKind { Scan, Camera, Clipboard, Copy, Download, Trash, Globe, Gear, ChevronDown, History,
+                      Ratio, Print, LongCapture, Record, Qr, Dropper };
 
 QIcon lineIcon(IconKind kind, const QColor& color = QColor())
 {
-    // 默认取全局强调色，图标随主题即时变化
     const QColor ink = color.isValid() ? color : UiStyle::accentColor();
-    QPixmap pm(40, 40);
-    pm.fill(Qt::transparent);
-    QPainter p(&pm);
-    p.setRenderHint(QPainter::Antialiasing, true);
-    QPen pen(ink, 3.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
-    p.setPen(pen);
-    p.setBrush(Qt::NoBrush);
+    const char* name = "scan";
     switch (kind) {
-    case IconKind::Scan:
-        p.drawLine(QPointF(6, 14), QPointF(6, 6));
-        p.drawLine(QPointF(6, 6), QPointF(14, 6));
-        p.drawLine(QPointF(26, 6), QPointF(34, 6));
-        p.drawLine(QPointF(34, 6), QPointF(34, 14));
-        p.drawLine(QPointF(34, 26), QPointF(34, 34));
-        p.drawLine(QPointF(34, 34), QPointF(26, 34));
-        p.drawLine(QPointF(14, 34), QPointF(6, 34));
-        p.drawLine(QPointF(6, 34), QPointF(6, 26));
-        p.drawLine(QPointF(11, 20), QPointF(29, 20));
-        break;
-    case IconKind::Camera:
-        p.drawRoundedRect(QRectF(5, 12, 30, 20), 4, 4);
-        p.drawLine(QPointF(14, 12), QPointF(17, 7));
-        p.drawLine(QPointF(17, 7), QPointF(23, 7));
-        p.drawLine(QPointF(23, 7), QPointF(26, 12));
-        p.drawEllipse(QPointF(20, 22), 5.5, 5.5);
-        break;
-    case IconKind::Clipboard:
-        p.drawRoundedRect(QRectF(9, 7, 22, 28), 4, 4);
-        p.drawRoundedRect(QRectF(15, 4, 10, 7), 3, 3);
-        p.drawLine(QPointF(15, 19), QPointF(25, 19));
-        p.drawLine(QPointF(15, 25), QPointF(22, 25));
-        break;
-    case IconKind::Copy:
-        p.drawRoundedRect(QRectF(13, 13, 20, 22), 4, 4);
-        p.drawLine(QPointF(27, 13), QPointF(27, 9));
-        p.drawLine(QPointF(27, 5), QPointF(11, 5));
-        p.drawLine(QPointF(7, 9), QPointF(7, 27));
-        break;
-    case IconKind::Download:
-        p.drawLine(QPointF(20, 6), QPointF(20, 24));
-        p.drawLine(QPointF(12, 17), QPointF(20, 25));
-        p.drawLine(QPointF(28, 17), QPointF(20, 25));
-        p.drawLine(QPointF(7, 29), QPointF(7, 34));
-        p.drawLine(QPointF(7, 34), QPointF(33, 34));
-        p.drawLine(QPointF(33, 34), QPointF(33, 29));
-        break;
-    case IconKind::Trash:
-        p.drawLine(QPointF(7, 11), QPointF(33, 11));
-        p.drawLine(QPointF(15, 11), QPointF(15, 7));
-        p.drawLine(QPointF(15, 7), QPointF(25, 7));
-        p.drawLine(QPointF(25, 7), QPointF(25, 11));
-        p.drawLine(QPointF(11, 11), QPointF(13, 33));
-        p.drawLine(QPointF(13, 33), QPointF(27, 33));
-        p.drawLine(QPointF(27, 33), QPointF(29, 11));
-        p.drawLine(QPointF(20, 17), QPointF(20, 27));
-        break;
-    case IconKind::Globe:
-        p.drawEllipse(QPointF(20, 20), 14, 14);
-        p.drawEllipse(QPointF(20, 20), 6.5, 14);
-        p.drawLine(QPointF(6.5, 20), QPointF(33.5, 20));
-        break;
-    case IconKind::Gear:
-        p.drawEllipse(QPointF(20, 20), 6, 6);
-        for (int i = 0; i < 8; ++i) {
-            const qreal a = i * 3.141592653589793 / 4.0;
-            p.drawLine(QPointF(20 + std::cos(a) * 10.5, 20 + std::sin(a) * 10.5),
-                       QPointF(20 + std::cos(a) * 14.5, 20 + std::sin(a) * 14.5));
-        }
-        break;
-    case IconKind::ChevronDown:
-        p.drawLine(QPointF(10, 15), QPointF(20, 25));
-        p.drawLine(QPointF(20, 25), QPointF(30, 15));
-        break;
-    case IconKind::History:
-        p.drawArc(QRectF(7, 7, 26, 26), 60 * 16, 300 * 16);
-        p.drawLine(QPointF(7, 8), QPointF(7, 15));
-        p.drawLine(QPointF(7, 15), QPointF(14, 15));
-        p.drawLine(QPointF(20, 13), QPointF(20, 20));
-        p.drawLine(QPointF(20, 20), QPointF(26, 24));
-        break;
+    case IconKind::Scan:        name = "scan"; break;
+    case IconKind::Camera:      name = "camera"; break;
+    case IconKind::Clipboard:   name = "clipboard"; break;
+    case IconKind::Copy:        name = "copy"; break;
+    case IconKind::Download:    name = "download"; break;
+    case IconKind::Trash:       name = "trash"; break;
+    case IconKind::Globe:       name = "translate"; break;
+    case IconKind::Gear:        name = "settings"; break;
+    case IconKind::ChevronDown: name = "chevron-down"; break;
+    case IconKind::History:     name = "history"; break;
+    case IconKind::Ratio:       name = "ratio"; break;
+    case IconKind::Print:       name = "print"; break;
+    case IconKind::LongCapture: name = "longcapture"; break;
+    case IconKind::Record:      name = "record"; break;
+    case IconKind::Qr:          name = "qr"; break;
+    case IconKind::Dropper:     name = "dropper"; break;
     }
-    pm.setDevicePixelRatio(2.0);
-    return QIcon(pm);
+    return UiStyle::lineIcon(QString::fromLatin1(name), ink, 20);
 }
 
 void withIcon(QPushButton* btn, IconKind kind, bool onPrimary = false)
 {
-    btn->setIcon(lineIcon(kind, onPrimary ? QColor(Qt::white) : UiStyle::accentColor()));
+    btn->setIcon(lineIcon(kind, onPrimary ? QColor(Qt::white)
+                                           : QColor(0x3D, 0x44, 0x52)));
     btn->setIconSize(QSize(16, 16));
 }
 
@@ -272,7 +222,8 @@ public:
         setAttribute(Qt::WA_TranslucentBackground);
         setAttribute(Qt::WA_NoSystemBackground);
         setMouseTracking(true);
-        setFixedSize(262, 262);
+        setFixedSize(392, 392); // 给白底圆盘 + 大阴影留边
+        m_avatar = makeAvatar(loadSpritePixmap(), 56);
         setCursor(Qt::PointingHandCursor);
         m_anim = new QTimer(this);
         m_anim->setInterval(16);
@@ -312,28 +263,42 @@ protected:
         // 整体随展开淡入；按钮位置带过冲（先冲出再回弹到位）
         p.setOpacity(m_openT);
 
+        // B 白底大阴影：整轮一块白圆盘（发丝线）+ 多层柔和投影
+        {
+            const QPointF c = wheelCenter();
+            const qreal discR = 168.0 * (0.92 + 0.08 * m_openT);
+            for (int i = 4; i >= 1; --i) {
+                p.setPen(Qt::NoPen);
+                p.setBrush(QColor(31, 41, 64, 10 + (4 - i) * 7));
+                p.drawEllipse(c + QPointF(0, 6 + i * 5), discR + i * 4, discR + i * 4);
+            }
+            p.setPen(QPen(kHairline, 1.0));
+            p.setBrush(Qt::white);
+            p.drawEllipse(c, discR, discR);
+            if (!m_avatar.isNull())
+                p.drawPixmap(QRectF(c.x() - 28, c.y() - 28, 56, 56),
+                             m_avatar, m_avatar.rect());
+        }
+
         // 五个动作项：绽放 + 悬停弹性放大与颜色过渡
         for (int i = 0; i < kItems.size(); ++i) {
             const QPointF c = itemCenter(i, openE);
             const qreal hp = m_hoverT[i];
             const qreal grow = 0.55 + 0.45 * m_openT;
-            const qreal r = 28.0 * grow * (1.0 + 0.08 * hp);
-            p.setPen(Qt::NoPen);
-            p.setBrush(QColor(20, 56, 80, qRound(40 * m_openT)));
-            p.drawEllipse(c + QPointF(0, 2.5), r, r); // 柔和投影
-            const QColor acc = UiStyle::accentColor();
-            p.setPen(QPen(lerp(QColor(0xE2, 0xEA, 0xEF), acc, hp), 1.0));
-            p.setBrush(lerp(QColor(0xF6, 0xFA, 0xFC), acc, hp));
+            const qreal r = (kItems.at(i).outer ? 23.0 : 27.0) * grow * (1.0 + 0.08 * hp);
+            const QColor acc = kAccent; // B：浅灰底，悬停强调蓝底白字
+            p.setPen(QPen(lerp(kHairline, acc, hp), 1.0));
+            p.setBrush(lerp(QColor(0xEE, 0xF0, 0xF4), acc, hp));
             p.drawEllipse(c, r, r);
-            const QColor fg = lerp(acc, QColor(Qt::white), hp);
+            const QColor fg = lerp(kInkText, QColor(Qt::white), hp);
             const QPixmap icon = lineIcon(kItems.at(i).icon, fg).pixmap(40, 40);
-            const qreal ir = 17.0 * grow;
+            const qreal ir = (kItems.at(i).outer ? 15.0 : 17.0) * grow;
             p.drawPixmap(QRectF(c.x() - ir / 2, c.y() - r * 0.62, ir, ir), icon, icon.rect());
             QFont f = font();
-            f.setPointSize(8.5);
+            f.setPointSize(kItems.at(i).outer ? 8 : 9);
             f.setBold(hp > 0.5);
             p.setFont(f);
-            p.setPen(lerp(QColor(0x2A, 0x40, 0x4E), QColor(Qt::white), hp));
+            p.setPen(lerp(kInkText, QColor(Qt::white), hp));
             p.drawText(QRectF(c.x() - 32, c.y() + 3, 64, 16),
                        Qt::AlignCenter, kItems.at(i).label);
         }
@@ -343,19 +308,19 @@ protected:
             const qreal appear = qBound(0.0, (m_openT - 0.55) / 0.45, 1.0);
             if (appear > 0.0) {
                 p.setOpacity(appear * m_openT);
-                const QRectF pill(width() / 2.0 - 84, height() - 25, 168, 21);
+                const QRectF pill(width() / 2.0 - 84, height() - 54, 168, 21);
                 p.setPen(Qt::NoPen);
-                p.setBrush(QColor(20, 56, 80, 36));
+                p.setBrush(QColor(31, 41, 64, 28));
                 p.drawRoundedRect(pill.translated(0, 2), 10.5, 10.5);
-                p.setPen(QPen(QColor(0xD8, 0xE2, 0xE9), 1.0));
+                p.setPen(QPen(kHairline, 1.0));
                 p.setBrush(QColor(255, 255, 255, 242));
                 p.drawRoundedRect(pill, 10.5, 10.5);
                 QFont f = font();
                 f.setPointSize(8);
                 p.setFont(f);
-                p.setPen(m_hover == -2 ? UiStyle::accentColor().darker(118) : QColor(0x5E, 0x76, 0x82));
+                p.setPen(m_hover == -2 ? kAccentDark : kMutedText);
                 p.drawText(hideRect(), Qt::AlignCenter, QStringLiteral("隐藏精灵"));
-                p.setPen(m_hover == -3 ? QColor(0xC0, 0x39, 0x2B) : QColor(0x5E, 0x76, 0x82));
+                p.setPen(m_hover == -3 ? QColor(0xD6, 0x45, 0x45) : kMutedText);
                 p.drawText(quitRect(), Qt::AlignCenter, QStringLiteral("退出"));
             }
         }
@@ -420,13 +385,22 @@ private:
         const char* action;
         const char* label;
         IconKind icon;
+        bool outer; // 外环：工具栏拆出的不常用功能
     };
+    // 双环：内环原有五项；外环比例/打印/长截图/GIF/二维码/取色
+    // （自截图工具栏拆出，各自先进入框选再执行，见 AppController）。
     static inline const QList<Item> kItems = {
-        {"capture", "截图", IconKind::Camera},
-        {"ocr", "OCR", IconKind::Scan},
-        {"translate", "翻译", IconKind::Globe},
-        {"history", "历史", IconKind::History},
-        {"settings", "设置", IconKind::Gear},
+        {"capture", "截图", IconKind::Camera, false},
+        {"ocr", "OCR", IconKind::Scan, false},
+        {"translate", "翻译", IconKind::Globe, false},
+        {"history", "历史", IconKind::History, false},
+        {"settings", "设置", IconKind::Gear, false},
+        {"ratio", "比例", IconKind::Ratio, true},
+        {"print", "打印", IconKind::Print, true},
+        {"longcapture", "长截图", IconKind::LongCapture, true},
+        {"gif", "GIF", IconKind::Record, true},
+        {"qr", "二维码", IconKind::Qr, true},
+        {"dropper", "取色", IconKind::Dropper, true},
     };
 
     static qreal easeOutBack(qreal x)
@@ -452,20 +426,27 @@ private:
 
     QPointF itemCenter(int i, qreal openE) const
     {
+        // 内环 5 项半径 80；外环 6 项半径 134，错开半格避免与内环对齐
+        const bool outer = kItems.at(i).outer;
+        const int idx = outer ? i - 5 : i;
+        const int count = outer ? 6 : 5;
         const qreal angle = -3.141592653589793 / 2.0
-            + i * 2.0 * 3.141592653589793 / kItems.size();
-        return wheelCenter() + QPointF(std::cos(angle), std::sin(angle)) * (86.0 * openE);
+            + (outer ? 3.141592653589793 / 6.0 : 0.0)
+            + idx * 2.0 * 3.141592653589793 / count;
+        const qreal radius = outer ? 134.0 : 80.0;
+        return wheelCenter() + QPointF(std::cos(angle), std::sin(angle)) * (radius * openE);
     }
 
-    QRectF hideRect() const { return QRectF(width() / 2.0 - 82, height() - 24, 80, 18); }
-    QRectF quitRect() const { return QRectF(width() / 2.0 + 2, height() - 24, 80, 18); }
+    QRectF hideRect() const { return QRectF(width() / 2.0 - 82, height() - 53, 80, 18); }
+    QRectF quitRect() const { return QRectF(width() / 2.0 + 2, height() - 53, 80, 18); }
 
-    // 返回动作下标 0~4；-2 隐藏；-3 退出；-1 无（中心与空白一样仅关闭）
+    // 返回动作下标 0~10；-2 隐藏；-3 退出；-1 无（中心与空白一样仅关闭）
     int hitTest(const QPointF& pos) const
     {
         for (int i = 0; i < kItems.size(); ++i) {
             const QPointF d = pos - itemCenter(i, 1.0);
-            if (d.x() * d.x() + d.y() * d.y() <= 31 * 31)
+            const qreal hr = kItems.at(i).outer ? 26.0 : 30.0;
+            if (d.x() * d.x() + d.y() * d.y() <= hr * hr)
                 return i;
         }
         if (hideRect().contains(pos))
@@ -477,8 +458,8 @@ private:
 
     void tick()
     {
-        // 展开：约 260ms 线性推进，绘制端用 easeOutBack 做过冲回弹
-        m_openT = qMin(1.0, m_openT + 0.062);
+        // 展开：约 180ms 线性推进（B 动效进入 180），绘制端 easeOutBack 过冲回弹
+        m_openT = qMin(1.0, m_openT + 0.09);
         for (int i = 0; i < kItems.size(); ++i) {
             const qreal target = (m_hover == i) ? 1.0 : 0.0;
             const qreal d = target - m_hoverT[i];
@@ -488,8 +469,9 @@ private:
     }
 
     QTimer* m_anim = nullptr;
+    QPixmap m_avatar;
     qreal m_openT = 0.0;                    // 展开进度 0..1
-    qreal m_hoverT[5] = {0, 0, 0, 0, 0};    // 各项悬停过渡进度
+    qreal m_hoverT[11] = {};    // 各项悬停过渡进度
     int m_hover = -1;
 };
 
@@ -502,7 +484,7 @@ public:
     {
         setObjectName(QStringLiteral("segTrack"));
         m_anim = new QVariantAnimation(this);
-        m_anim->setDuration(190);
+        m_anim->setDuration(180);
         m_anim->setEasingCurve(QEasingCurve::OutCubic);
         connect(m_anim, &QVariantAnimation::valueChanged, this, [this](const QVariant& v) {
             m_pos = v.toReal();
@@ -530,19 +512,17 @@ protected:
         QFrame::paintEvent(e); // 槽底由 QSS background/border 绘制
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
-        const QRectF track = QRectF(rect()).adjusted(3, 3, -3, -3);
+        const QRectF track = QRectF(rect()).adjusted(4, 4, -4, -4);
         const qreal half = track.width() / 2.0;
         const QRectF pill(track.left() + m_pos * half, track.top(), half, track.height());
         // 极淡的下沉阴影让胶囊浮起来
         p.setPen(Qt::NoPen);
-        p.setBrush(QColor(24, 70, 96, 20));
-        p.drawRoundedRect(pill.translated(0, 1.5), 9, 9);
-        // 白色胶囊 + 强调色描边
-        QColor border = UiStyle::accentColor();
-        border.setAlphaF(0.45);
-        p.setPen(QPen(border, 1.0));
-        p.setBrush(QColor(255, 255, 255, 248));
-        p.drawRoundedRect(pill.adjusted(0.5, 0.5, -0.5, -0.5), 8.5, 8.5);
+        p.setBrush(QColor(31, 41, 64, 18));
+        p.drawRoundedRect(pill.translated(0, 1.5), 10, 10);
+        // B 分段：浅灰轨 + 白滑块（发丝线）+ 蓝字（QSS :checked）
+        p.setPen(QPen(kHairline, 1.0));
+        p.setBrush(QColor(255, 255, 255, 255));
+        p.drawRoundedRect(pill.adjusted(0.5, 0.5, -0.5, -0.5), 9.5, 9.5);
     }
 
 private:
@@ -551,7 +531,7 @@ private:
 };
 
 // 结果出现/切页时的轻淡入（不改变布局尺寸），动画结束后摘掉效果避免拖慢重绘
-void fadeInWidget(QWidget* w, int duration = 170)
+void fadeInWidget(QWidget* w, int duration = 180)
 {
     if (!w || !w->isVisible())
         return;
@@ -572,6 +552,80 @@ void fadeInWidget(QWidget* w, int duration = 170)
     });
     anim->start(QAbstractAnimation::DeleteWhenStopped);
 }
+
+// 退出淡出（B 动效退出 130ms）；onDone 在动画结束时回调，调用方自查状态
+void fadeOutWidget(QWidget* w, int duration, std::function<void()> onDone)
+{
+    if (!w || !w->isVisible()) {
+        if (onDone)
+            onDone();
+        return;
+    }
+    auto* eff = new QGraphicsOpacityEffect(w);
+    eff->setOpacity(1.0);
+    w->setGraphicsEffect(eff);
+    auto* anim = new QPropertyAnimation(eff, "opacity", w);
+    anim->setDuration(duration);
+    anim->setStartValue(1.0);
+    anim->setEndValue(0.0);
+    anim->setEasingCurve(QEasingCurve::OutCubic);
+    QObject::connect(anim, &QPropertyAnimation::finished, w, [onDone] {
+        if (onDone)
+            onDone();
+    });
+    anim->start(QAbstractAnimation::DeleteWhenStopped);
+}
+
+// 聊天气泡卡：白底发丝线圆角 20 + 朝向精灵的小尾巴（贴边翻转时换边）。
+// 布局边距随尾巴侧自动让位，内容不压尾巴。
+class BubbleCard : public QFrame
+{
+public:
+    explicit BubbleCard(QWidget* parent = nullptr) : QFrame(parent) {}
+
+    void setTail(bool onLeft, qreal tailY)
+    {
+        m_tailOnLeft = onLeft;
+        m_tailY = tailY;
+        if (QLayout* lay = layout())
+            lay->setContentsMargins(onLeft ? 24 : 16, 12, onLeft ? 16 : 24, 12);
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        const qreal tail = 8.0;
+        QRectF body = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+        if (m_tailOnLeft)
+            body.setLeft(body.left() + tail);
+        else
+            body.setRight(body.right() - tail);
+        QPainterPath path;
+        path.addRoundedRect(body, 20, 20);
+        const qreal cy = qBound(30.0, m_tailY, height() - 30.0);
+        QPolygonF tri;
+        if (m_tailOnLeft)
+            tri << QPointF(body.left() + 1, cy - 7) << QPointF(1, cy)
+                << QPointF(body.left() + 1, cy + 7);
+        else
+            tri << QPointF(body.right() - 1, cy - 7) << QPointF(width() - 1, cy)
+                << QPointF(body.right() - 1, cy + 7);
+        QPainterPath triPath;
+        triPath.addPolygon(tri);
+        triPath.closeSubpath();
+        path = path.united(triPath);
+        p.setPen(QPen(kHairline, 1.0));
+        p.setBrush(Qt::white);
+        p.drawPath(path);
+    }
+
+private:
+    bool m_tailOnLeft = true;
+    qreal m_tailY = 40.0;
+};
 
 } // namespace
 
@@ -682,33 +736,33 @@ void DesktopSprite::buildPanel()
     m_panel->resize(kPanelWidth, kPanelHeight);
 
     auto* outer = new QVBoxLayout(m_panel);
-    outer->setContentsMargins(10, 8, 10, 12);
+    outer->setContentsMargins(12, 8, 12, 16); // 给弹窗圆角 20 的柔和阴影留白
     outer->setSpacing(0);
 
     auto* card = new QFrame(m_panel);
     card->setObjectName(QStringLiteral("spritePanel"));
     // 卡片、输入区、分段控件与列表样式统一由全局 QSS 提供（随强调色主题切换）
     auto* shadow = new QGraphicsDropShadowEffect(card);
-    shadow->setBlurRadius(34);
-    shadow->setOffset(0, 8);
-    shadow->setColor(QColor(24, 62, 88, 52));
+    shadow->setBlurRadius(36);
+    shadow->setOffset(0, 10);
+    shadow->setColor(QColor(31, 41, 64, 40));
     card->setGraphicsEffect(shadow);
     outer->addWidget(card);
 
     auto* lay = new QVBoxLayout(card);
-    lay->setContentsMargins(14, 12, 14, 12);
-    lay->setSpacing(8);
+    lay->setContentsMargins(16, 16, 16, 16);
+    lay->setSpacing(12);
 
     // ---------------- 标题区：头像 + 名称/状态行 ----------------
     auto* head = new QHBoxLayout;
-    head->setSpacing(8);
+    head->setSpacing(12);
     auto* avatar = new QLabel(card);
-    avatar->setPixmap(makeAvatar(loadSpritePixmap(), 34));
-    avatar->setFixedSize(34, 34);
+    avatar->setPixmap(makeAvatar(loadSpritePixmap(), 44));
+    avatar->setFixedSize(44, 44);
     head->addWidget(avatar, 0, Qt::AlignVCenter);
     auto* titles = new QVBoxLayout;
-    titles->setSpacing(1);
-    auto* title = new QLabel(QStringLiteral("SnapTrans 精灵"), card);
+    titles->setSpacing(4);
+    auto* title = new QLabel(QStringLiteral("SnapTrans"), card);
     title->setProperty("role", "panelTitle");
     titles->addWidget(title);
     m_headerStatus = UiStyle::muted(QString(), card);
@@ -717,12 +771,12 @@ void DesktopSprite::buildPanel()
     head->addLayout(titles, 1);
     auto* settingsBtn = UiStyle::ghostButton(QString(), card);
     withIcon(settingsBtn, IconKind::Gear);
-    settingsBtn->setFixedWidth(30);
+    settingsBtn->setFixedWidth(32);
     settingsBtn->setAccessibleName(QStringLiteral("设置"));
     settingsBtn->setToolTip(QStringLiteral("打开 SnapTrans 设置（OCR 模型、翻译引擎、桌面精灵开关等）"));
     auto* collapseBtn = UiStyle::ghostButton(QString(), card);
     withIcon(collapseBtn, IconKind::ChevronDown);
-    collapseBtn->setFixedWidth(30);
+    collapseBtn->setFixedWidth(32);
     collapseBtn->setAccessibleName(QStringLiteral("收起小窗"));
     collapseBtn->setToolTip(QStringLiteral("收起小窗，精灵仍留在桌面（Esc）"));
     head->addWidget(settingsBtn, 0, Qt::AlignVCenter);
@@ -733,9 +787,9 @@ void DesktopSprite::buildPanel()
     auto* segTrack = new SegmentedTrack(card);
     m_segTrack = segTrack;
     auto* segRow = new QHBoxLayout(segTrack);
-    segRow->setContentsMargins(3, 3, 3, 3);
+    segRow->setContentsMargins(4, 4, 4, 4);
     segRow->setSpacing(0);
-    m_ocrTabBtn = new QPushButton(QStringLiteral("OCR 文字提取"), segTrack);
+    m_ocrTabBtn = new QPushButton(QStringLiteral("文字识别"), segTrack);
     withIcon(m_ocrTabBtn, IconKind::Scan);
     m_ocrTabBtn->setProperty("segment", true);
     m_ocrTabBtn->setCheckable(true);
@@ -761,8 +815,8 @@ void DesktopSprite::buildPanel()
     auto* statusBar = new QFrame(card);
     statusBar->setObjectName(QStringLiteral("spriteStatus"));
     auto* statusLay = new QHBoxLayout(statusBar);
-    statusLay->setContentsMargins(10, 4, 10, 4);
-    statusLay->setSpacing(6);
+    statusLay->setContentsMargins(12, 8, 12, 8);
+    statusLay->setSpacing(8);
     m_statusDot = new QLabel(QStringLiteral("●"), statusBar);
     m_statusDot->setObjectName(QStringLiteral("spriteStatusDot"));
     m_statusDot->setProperty("error", false);
@@ -805,36 +859,34 @@ QWidget* DesktopSprite::buildOcrPage()
 {
     auto* page = new QWidget(m_stack);
     auto* lay = new QVBoxLayout(page);
-    lay->setContentsMargins(0, 2, 0, 0);
-    lay->setSpacing(7);
+    lay->setContentsMargins(0, 4, 0, 0);
+    lay->setSpacing(12);
 
-    // ---- ① 操作：识别剪贴板 / 截图 OCR + 当前模型徽标 ----
+    // ---- ① 操作：主按钮蓝实心「识别剪贴板」+ 次级浅灰「截图识别」等宽 ----
     auto* actions = new QHBoxLayout;
-    actions->setSpacing(7);
+    actions->setSpacing(12);
     m_ocrPasteBtn = UiStyle::primaryButton(QStringLiteral("识别剪贴板"), page);
     withIcon(m_ocrPasteBtn, IconKind::Clipboard, true);
+    m_ocrPasteBtn->setMinimumHeight(44);
     m_ocrPasteBtn->setToolTip(QStringLiteral("识别剪贴板中的图片文字（复制图片或截图后点这里）"));
-    m_ocrShotBtn = new QPushButton(QStringLiteral("截图 OCR"), page);
+    m_ocrShotBtn = new QPushButton(QStringLiteral("截图识别"), page);
     withIcon(m_ocrShotBtn, IconKind::Camera);
-    m_ocrShotBtn->setToolTip(QStringLiteral("开始截图；框选后点击工具栏的 OCR，识别结果会显示在这里"));
-    m_modelBadge = UiStyle::badge(shortModelName(), page);
-    m_modelBadge->setToolTip(QStringLiteral("当前 OCR 模型等级与上次识别耗时；可在「设置 → OCR」切换 Tiny / Small / Medium"));
-    actions->addWidget(m_ocrPasteBtn);
-    actions->addWidget(m_ocrShotBtn);
-    actions->addStretch(1);
-    actions->addWidget(m_modelBadge, 0, Qt::AlignVCenter);
+    m_ocrShotBtn->setMinimumHeight(44);
+    m_ocrShotBtn->setToolTip(QStringLiteral("框选文字区域，松手直接识别，结果出到精灵气泡"));
+    actions->addWidget(m_ocrPasteBtn, 1);
+    actions->addWidget(m_ocrShotBtn, 1);
     lay->addLayout(actions);
 
     // ---- ② 结果卡：识别文字 + 字数统计 + 结果工具（复制 / 导出 / 清空） ----
     auto* resultCard = new QFrame(page);
     resultCard->setObjectName(QStringLiteral("spriteResultCard"));
     auto* rc = new QVBoxLayout(resultCard);
-    rc->setContentsMargins(11, 9, 11, 10);
-    rc->setSpacing(7);
+    rc->setContentsMargins(16, 12, 16, 16);
+    rc->setSpacing(8);
 
     auto* textHead = new QHBoxLayout;
     textHead->setSpacing(8);
-    textHead->addWidget(UiStyle::section(QStringLiteral("识别文字"), resultCard));
+    textHead->addWidget(UiStyle::section(QStringLiteral("识别结果"), resultCard));
     textHead->addStretch(1);
     m_ocrCount = UiStyle::muted(QStringLiteral("0 行 · 0 字"), resultCard);
     textHead->addWidget(m_ocrCount);
@@ -844,29 +896,38 @@ QWidget* DesktopSprite::buildOcrPage()
     m_ocrText->setPlaceholderText(
         QStringLiteral("还没有识别结果：点「识别剪贴板」，或「截图 OCR」框选图片文字…"));
     m_ocrText->setTabChangesFocus(true);
-    m_ocrText->setMinimumHeight(132);
+    m_ocrText->setMinimumHeight(220); // 输出框加大：约 10 行可视
     rc->addWidget(m_ocrText, 1);
 
-    auto* bottom = new QHBoxLayout;
-    bottom->setSpacing(7);
-    m_ocrCopyBtn = new QPushButton(QStringLiteral("复制文字"), resultCard);
-    m_ocrCopyBtn->setProperty("compact", true);
-    withIcon(m_ocrCopyBtn, IconKind::Copy);
-    m_ocrCopyBtn->setToolTip(QStringLiteral("把识别结果复制到剪贴板"));
-    m_ocrExportBtn = new QPushButton(QStringLiteral("导出 TXT"), resultCard);
-    m_ocrExportBtn->setProperty("compact", true);
-    withIcon(m_ocrExportBtn, IconKind::Download);
-    m_ocrExportBtn->setToolTip(QStringLiteral("把识别结果保存为 UTF-8 文本文件"));
-    auto* clearBtn = UiStyle::ghostButton(QStringLiteral("清空"), resultCard);
-    clearBtn->setProperty("compact", true);
-    withIcon(clearBtn, IconKind::Trash);
-    clearBtn->setToolTip(QStringLiteral("清空识别结果（识别进行中会同时取消）"));
-    bottom->addWidget(m_ocrCopyBtn);
-    bottom->addWidget(m_ocrExportBtn);
-    bottom->addStretch(1);
-    bottom->addWidget(clearBtn);
-    rc->addLayout(bottom);
+    // 模型徽标放结果卡内左下（参考图 PP-OCRv6 · 本地胶囊）
+    auto* badgeRow = new QHBoxLayout;
+    badgeRow->setSpacing(8);
+    m_modelBadge = UiStyle::badge(shortModelName(), resultCard);
+    m_modelBadge->setToolTip(QStringLiteral("当前 OCR 模型等级与上次识别耗时；可在「设置 → OCR」切换 Tiny / Small / Medium"));
+    badgeRow->addWidget(m_modelBadge, 0, Qt::AlignVCenter);
+    badgeRow->addStretch(1);
+    rc->addLayout(badgeRow);
     lay->addWidget(resultCard, 1);
+
+    // ---- 底部动作：复制 / 导出 / 清空 等宽浅灰 ----
+    auto* bottom = new QHBoxLayout;
+    bottom->setSpacing(12);
+    m_ocrCopyBtn = new QPushButton(QStringLiteral("复制"), page);
+    withIcon(m_ocrCopyBtn, IconKind::Copy);
+    m_ocrCopyBtn->setMinimumHeight(40);
+    m_ocrCopyBtn->setToolTip(QStringLiteral("把识别结果复制到剪贴板"));
+    m_ocrExportBtn = new QPushButton(QStringLiteral("导出"), page);
+    withIcon(m_ocrExportBtn, IconKind::Download);
+    m_ocrExportBtn->setMinimumHeight(40);
+    m_ocrExportBtn->setToolTip(QStringLiteral("把识别结果保存为 UTF-8 文本文件（TXT）"));
+    auto* clearBtn = new QPushButton(QStringLiteral("清空"), page);
+    withIcon(clearBtn, IconKind::Trash);
+    clearBtn->setMinimumHeight(40);
+    clearBtn->setToolTip(QStringLiteral("清空识别结果（识别进行中会同时取消）"));
+    bottom->addWidget(m_ocrCopyBtn, 1);
+    bottom->addWidget(m_ocrExportBtn, 1);
+    bottom->addWidget(clearBtn, 1);
+    lay->addLayout(bottom);
 
     // ---- ③ 最近记录：紧凑列表，点击回填 ----
     auto* histHead = new QHBoxLayout;
@@ -876,12 +937,13 @@ QWidget* DesktopSprite::buildOcrPage()
     histHead->addWidget(UiStyle::muted(QStringLiteral("点击回填"), page));
     lay->addLayout(histHead);
     m_ocrHistory = new QListWidget(page);
-    m_ocrHistory->setFixedHeight(58);
+    m_ocrHistory->setFixedHeight(64);
     m_ocrHistory->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     lay->addWidget(m_ocrHistory);
 
     connect(m_ocrPasteBtn, &QPushButton::clicked, this, &DesktopSprite::recognizeClipboard);
-    connect(m_ocrShotBtn, &QPushButton::clicked, this, &DesktopSprite::screenshotRequested);
+    connect(m_ocrShotBtn, &QPushButton::clicked, this,
+            [this] { emit actionRequested(QStringLiteral("ocr-shot")); });
     connect(m_ocrText, &QPlainTextEdit::textChanged, this, &DesktopSprite::updateOcrStats);
     connect(m_ocrCopyBtn, &QPushButton::clicked, this, &DesktopSprite::copyOcrText);
     connect(m_ocrExportBtn, &QPushButton::clicked, this, &DesktopSprite::exportOcrText);
@@ -896,7 +958,7 @@ QWidget* DesktopSprite::buildOcrPage()
             updateBusyUi();
         }
         m_ocrText->setPlainText(m_ocrHistoryData.at(idx));
-        fadeInWidget(m_ocrText, 160);
+        fadeInWidget(m_ocrText, 180);
         setStatus(QStringLiteral("已回填历史识别结果（%1 字）").arg(m_ocrHistoryData.at(idx).size()));
     });
     return page;
@@ -906,12 +968,12 @@ QWidget* DesktopSprite::buildTranslatePage()
 {
     auto* page = new QWidget(m_stack);
     auto* lay = new QVBoxLayout(page);
-    lay->setContentsMargins(0, 2, 0, 0);
-    lay->setSpacing(6);
+    lay->setContentsMargins(0, 4, 0, 0);
+    lay->setSpacing(8);
 
     // ---- 操作：目标语言 + 截图翻译 ----
     auto* top = new QHBoxLayout;
-    top->setSpacing(7);
+    top->setSpacing(8);
     top->addWidget(UiStyle::section(QStringLiteral("目标语言"), page));
     m_target = new QComboBox(page);
     for (const auto& [name, code] : Translator::languages())
@@ -926,7 +988,7 @@ QWidget* DesktopSprite::buildTranslatePage()
     top->addStretch(1);
     m_transShotBtn = new QPushButton(QStringLiteral("截图翻译"), page);
     withIcon(m_transShotBtn, IconKind::Camera);
-    m_transShotBtn->setToolTip(QStringLiteral("开始截图；框选后点击工具栏的翻译，原文与译文会显示在这里"));
+    m_transShotBtn->setToolTip(QStringLiteral("框选文字区域，松手直接识别并翻译，结果出到精灵气泡"));
     top->addWidget(m_transShotBtn);
     lay->addLayout(top);
 
@@ -934,8 +996,8 @@ QWidget* DesktopSprite::buildTranslatePage()
     auto* srcCard = new QFrame(page);
     srcCard->setObjectName(QStringLiteral("spriteInputCard"));
     auto* sc = new QVBoxLayout(srcCard);
-    sc->setContentsMargins(11, 8, 11, 9);
-    sc->setSpacing(6);
+    sc->setContentsMargins(16, 12, 16, 12);
+    sc->setSpacing(8);
 
     auto* srcHead = new QHBoxLayout;
     srcHead->setSpacing(8);
@@ -948,11 +1010,11 @@ QWidget* DesktopSprite::buildTranslatePage()
     m_src = new QPlainTextEdit(srcCard);
     m_src->setPlaceholderText(QStringLiteral("输入或粘贴要翻译的文字，停顿后自动翻译；也可以点「截图翻译」…"));
     m_src->setTabChangesFocus(true);
-    m_src->setMinimumHeight(48);
+    m_src->setMinimumHeight(96); // 原文框加大：约 5 行可视
     sc->addWidget(m_src, 1);
 
     auto* mid = new QHBoxLayout;
-    mid->setSpacing(6);
+    mid->setSpacing(8);
     m_translateBtn = UiStyle::primaryButton(QStringLiteral("翻译"), srcCard);
     withIcon(m_translateBtn, IconKind::Globe, true);
     m_translateBtn->setToolTip(QStringLiteral("立即翻译原文（Ctrl+Enter）"));
@@ -981,8 +1043,8 @@ QWidget* DesktopSprite::buildTranslatePage()
     dstCard->setObjectName(QStringLiteral("spriteResultCard"));
     dstCard->setProperty("accent", true);
     auto* dc = new QVBoxLayout(dstCard);
-    dc->setContentsMargins(11, 8, 11, 9);
-    dc->setSpacing(6);
+    dc->setContentsMargins(16, 12, 16, 12);
+    dc->setSpacing(8);
 
     auto* dstHead = new QHBoxLayout;
     dstHead->setSpacing(8);
@@ -996,11 +1058,11 @@ QWidget* DesktopSprite::buildTranslatePage()
     m_dst->setReadOnly(true);
     m_dst->setPlaceholderText(
         QStringLiteral("还没有译文：在上方输入原文，或点「粘贴」/「截图翻译」开始…"));
-    m_dst->setMinimumHeight(56);
+    m_dst->setMinimumHeight(112); // 译文框加大：约 6 行可视
     dc->addWidget(m_dst, 1);
 
     auto* bottom = new QHBoxLayout;
-    bottom->setSpacing(7);
+    bottom->setSpacing(8);
     m_copyDstBtn = new QPushButton(QStringLiteral("复制译文"), dstCard);
     m_copyDstBtn->setProperty("compact", true);
     withIcon(m_copyDstBtn, IconKind::Copy);
@@ -1018,11 +1080,12 @@ QWidget* DesktopSprite::buildTranslatePage()
     histHead->addWidget(UiStyle::muted(QStringLiteral("点击回填"), page));
     lay->addLayout(histHead);
     m_transHistory = new QListWidget(page);
-    m_transHistory->setFixedHeight(48);
+    m_transHistory->setFixedHeight(52);
     m_transHistory->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     lay->addWidget(m_transHistory);
 
-    connect(m_transShotBtn, &QPushButton::clicked, this, &DesktopSprite::screenshotRequested);
+    connect(m_transShotBtn, &QPushButton::clicked, this,
+            [this] { emit actionRequested(QStringLiteral("translate-shot")); });
     connect(m_target, &QComboBox::currentIndexChanged, this, [this] {
         updateHeaderStatus();
         if (m_src->toPlainText().trimmed().isEmpty())
@@ -1282,19 +1345,39 @@ void DesktopSprite::openPanel()
                            : -m_panel->width() - 6;
         m_panelOffset = QPoint(dx, height() - m_panel->height() + 4);
     }
+    const bool wasVisible = m_panel->isVisible() && m_panelOpen;
     m_panelOpen = true;
     positionPanel();
     m_panel->show();
     m_panel->raise();
     m_panel->activateWindow();
+    if (!wasVisible)
+        fadeInWidget(m_panel, 180); // B 动效进入 180
     update();
+}
+
+void DesktopSprite::hidePanelNow()
+{
+    if (m_panel) {
+        m_panel->setGraphicsEffect(nullptr);
+        m_panel->hide();
+    }
+    m_panelOpen = false;
 }
 
 void DesktopSprite::collapsePanel()
 {
-    if (m_panel)
-        m_panel->hide();
     m_panelOpen = false;
+    if (m_panel && m_panel->isVisible()) {
+        // B 动效退出 130；淡出途中重开则 openPanel 摘效果并重新淡入
+        QPointer<QFrame> panel = m_panel;
+        fadeOutWidget(m_panel, 130, [this, panel] {
+            if (panel && !m_panelOpen) {
+                panel->hide();
+                panel->setGraphicsEffect(nullptr);
+            }
+        });
+    }
     // 已贴边且指针不在精灵上：收起小窗后延迟缩回半隐藏
     if (m_dockEdge != DockEdge::None && !m_hover && m_dockHideTimer)
         m_dockHideTimer->start();
@@ -1314,6 +1397,340 @@ void DesktopSprite::setPanelOpen(bool open)
         collapsePanel();
 }
 
+
+// ================================================================ 聊天气泡结果窗
+
+void DesktopSprite::buildBubble()
+{
+    if (m_bubble)
+        return;
+    m_bubble = new QWidget(this, Qt::Tool | Qt::FramelessWindowHint
+                                     | Qt::WindowStaysOnTopHint);
+    m_bubble->setAttribute(Qt::WA_TranslucentBackground);
+    m_bubble->setAttribute(Qt::WA_ShowWithoutActivating);
+    m_bubble->setWindowTitle(QStringLiteral("SnapTrans 结果气泡"));
+    m_bubble->setAccessibleName(QStringLiteral("SnapTrans 结果气泡"));
+    m_bubble->setFixedWidth(384);
+
+    auto* outer = new QVBoxLayout(m_bubble);
+    outer->setContentsMargins(12, 8, 12, 16); // 弹窗圆角 20 的阴影留白
+    outer->setSpacing(0);
+    auto* card = new BubbleCard(m_bubble);
+    m_bubbleCard = card;
+    auto* shadow = new QGraphicsDropShadowEffect(card);
+    shadow->setBlurRadius(36);
+    shadow->setOffset(0, 10);
+    shadow->setColor(QColor(31, 41, 64, 48));
+    card->setGraphicsEffect(shadow);
+    // B 浅色：白卡（自绘）+ 浅灰输入面 + 浅灰次级按钮 + 蓝主按钮
+    card->setStyleSheet(QStringLiteral(
+        "QLabel{background:transparent;}"
+        "QLabel#bubbleTitle{font-size:15px;font-weight:700;color:#1F2430;}"
+        "QLabel#bubbleBadge{font-size:11px;font-weight:600;padding:2px 8px;"
+        "border-radius:8px;background:#E8F1FE;color:#1F66D6;}"
+        "QLabel#bubbleBadge[kind=\"error\"]{background:#FDECEC;color:#B42318;}"
+        "QLabel#bubbleBadge[kind=\"info\"]{background:#EEF0F4;color:#68707D;}"
+        "QLabel#bubbleHint{font-size:11px;color:#8A93A3;}"
+        "QPlainTextEdit{background:#F6F7F9;border:1px solid #E5E8EE;"
+        "border-radius:8px;padding:8px;color:#1F2430;"
+        "selection-background-color:#C7DEFD;selection-color:#1F2430;}"
+        "QPushButton{background:#EEF0F4;border:none;border-radius:8px;"
+        "padding:6px 8px;color:#1F2430;font-size:12px;}"
+        "QPushButton:hover{background:#E4E8EF;}"
+        "QPushButton:disabled{background:#F2F4F7;color:#B6BECB;}"
+        "QPushButton#bubblePrimary{background:#2F7CF6;color:#FFFFFF;font-weight:600;}"
+        "QPushButton#bubblePrimary:hover{background:#1F66D6;}"
+        "QPushButton#bubbleClose{background:transparent;color:#8A93A3;"
+        "font-size:14px;padding:2px 6px;}"
+        "QPushButton#bubbleClose:hover{background:#EEF0F4;color:#1F2430;}"
+        "QScrollBar:vertical{background:transparent;width:8px;margin:2px;}"
+        "QScrollBar::handle:vertical{background:#D3D9E4;border-radius:4px;min-height:24px;}"
+        "QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0;}"));
+    outer->addWidget(card);
+
+    auto* lay = new QVBoxLayout(card);
+    lay->setContentsMargins(24, 12, 16, 12); // 尾巴在左时的默认让位
+    lay->setSpacing(8);
+
+    auto* head = new QHBoxLayout;
+    head->setSpacing(8);
+    m_bubbleBadge = new QLabel(card);
+    m_bubbleBadge->setObjectName(QStringLiteral("bubbleBadge"));
+    m_bubbleTitle = new QLabel(card);
+    m_bubbleTitle->setObjectName(QStringLiteral("bubbleTitle"));
+    auto* closeBtn = new QPushButton(QStringLiteral("✕"), card);
+    closeBtn->setObjectName(QStringLiteral("bubbleClose"));
+    closeBtn->setAccessibleName(QStringLiteral("关闭气泡"));
+    closeBtn->setToolTip(QStringLiteral("关闭气泡（Esc）"));
+    closeBtn->setCursor(Qt::PointingHandCursor);
+    head->addWidget(m_bubbleBadge, 0, Qt::AlignVCenter);
+    head->addWidget(m_bubbleTitle, 1, Qt::AlignVCenter);
+    head->addWidget(closeBtn, 0, Qt::AlignVCenter);
+    lay->addLayout(head);
+
+    m_bubbleText = new QPlainTextEdit(card);
+    m_bubbleText->setReadOnly(true);
+    m_bubbleText->setTabChangesFocus(true);
+    m_bubbleText->setMinimumHeight(76);   // 约 4 行；长文本滚动或展开
+    m_bubbleText->setMaximumHeight(128);
+    m_bubbleText->setToolTip(QStringLiteral("结果文本可选中复制；双击英文单词可查词收藏"));
+    lay->addWidget(m_bubbleText);
+
+    auto* actions = new QHBoxLayout;
+    actions->setSpacing(8);
+    m_bubbleCopyBtn = new QPushButton(QStringLiteral("复制"), card);
+    m_bubbleCopyBtn->setObjectName(QStringLiteral("bubblePrimary"));
+    m_bubbleCopyBtn->setToolTip(QStringLiteral("复制气泡中的全部结果文本"));
+    m_bubbleCollectBtn = new QPushButton(QStringLiteral("收藏生词"), card);
+    m_bubbleCollectBtn->setToolTip(
+        QStringLiteral("查词并收藏：优先用气泡中选中的英文单词，否则取第一个英文单词"));
+    m_bubbleExpandBtn = new QPushButton(QStringLiteral("展开"), card);
+    m_bubbleExpandBtn->setToolTip(QStringLiteral("展开气泡查看长文本"));
+    auto* panelBtn = new QPushButton(QStringLiteral("完整面板"), card);
+    panelBtn->setToolTip(QStringLiteral("打开完整结果面板（原入口保留）"));
+    for (QPushButton* b : {m_bubbleCopyBtn, m_bubbleCollectBtn,
+                           m_bubbleExpandBtn, panelBtn}) {
+        b->setMinimumHeight(34);
+        b->setCursor(Qt::PointingHandCursor);
+        actions->addWidget(b, 1);
+    }
+    lay->addLayout(actions);
+
+    m_bubbleHint = new QLabel(card);
+    m_bubbleHint->setObjectName(QStringLiteral("bubbleHint"));
+    m_bubbleHint->setWordWrap(true);
+    m_bubbleHint->hide();
+    lay->addWidget(m_bubbleHint);
+
+    connect(closeBtn, &QPushButton::clicked, this, &DesktopSprite::hideBubble);
+    connect(m_bubbleCopyBtn, &QPushButton::clicked, this, [this] {
+        const QString text = m_bubbleText->toPlainText();
+        if (text.trimmed().isEmpty())
+            return;
+        QGuiApplication::clipboard()->setText(text);
+        m_bubbleHint->setText(QStringLiteral("已复制 %1 字到剪贴板").arg(text.size()));
+        m_bubbleHint->show();
+        positionBubble();
+    });
+    connect(m_bubbleCollectBtn, &QPushButton::clicked, this, [this] {
+        QString word = m_bubbleText->textCursor().selectedText().trimmed();
+        if (word.isEmpty()) {
+            const auto m = QRegularExpression(
+                               QStringLiteral("[A-Za-z][A-Za-z'\\-]*"))
+                               .match(m_bubbleText->toPlainText());
+            if (m.hasMatch())
+                word = m.captured(0);
+        }
+        // 只取第一个英文单词查词（选中整句时同样收敛到首词）
+        const auto wm = QRegularExpression(QStringLiteral("[A-Za-z][A-Za-z'\\-]*"))
+                            .match(word);
+        if (!wm.hasMatch()) {
+            m_bubbleHint->setText(
+                QStringLiteral("没有可收藏的英文单词：先在气泡里选中一个英文单词再点收藏。"));
+            m_bubbleHint->show();
+            positionBubble();
+            return;
+        }
+        showDictionaryPopup(wm.captured(0), m_bubbleText->toPlainText(),
+                            m_settings, m_vocabStore,
+                            m_bubble->frameGeometry().topLeft());
+    });
+    connect(m_bubbleExpandBtn, &QPushButton::clicked, this, [this] {
+        m_bubbleExpanded = !m_bubbleExpanded;
+        m_bubble->setFixedWidth(m_bubbleExpanded ? 448 : 384);
+        m_bubbleText->setMinimumHeight(m_bubbleExpanded ? 220 : 76);
+        m_bubbleText->setMaximumHeight(m_bubbleExpanded ? 340 : 128);
+        m_bubbleExpandBtn->setText(m_bubbleExpanded ? QStringLiteral("收起")
+                                                    : QStringLiteral("展开"));
+        m_bubble->adjustSize();
+        positionBubble();
+    });
+    connect(panelBtn, &QPushButton::clicked, this, [this] {
+        const QImage image = m_bubbleImage;
+        const bool thenTranslate = m_bubbleThenTranslate;
+        hideBubble();
+        if (!image.isNull()
+            && isSignalConnected(QMetaMethod::fromSignal(
+                   &DesktopSprite::bubblePanelRequested))) {
+            emit bubblePanelRequested(image, thenTranslate);
+        } else {
+            // 无总控连接（演示/直用）：结果已同步小窗，直接打开对应页
+            showMode(thenTranslate ? Mode::Translate : Mode::Ocr);
+            openPanel();
+        }
+    });
+    auto* scEsc = new QShortcut(QKeySequence(Qt::Key_Escape), m_bubble);
+    scEsc->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(scEsc, &QShortcut::activated, this, &DesktopSprite::hideBubble);
+    if (m_vocabStore)
+        installDictionaryLookup(m_bubbleText, m_settings, m_vocabStore);
+    m_bubble->hide();
+}
+
+void DesktopSprite::positionBubble()
+{
+    if (!m_bubble)
+        return;
+    m_bubble->adjustSize();
+    QScreen* sc = QGuiApplication::screenAt(geometry().center());
+    if (!sc)
+        sc = QGuiApplication::primaryScreen();
+    const QRect avail = sc ? sc->availableGeometry() : QRect(0, 0, 1920, 1080);
+    const QRect sprite = frameGeometry();
+    const int bw = m_bubble->width();
+    const int bh = m_bubble->height();
+    // 优先贴精灵右侧，放不下翻到左侧；两侧都放不下则钳制在屏内
+    int x = sprite.right() + 4;
+    if (x + bw > avail.right() - 7)
+        x = sprite.left() - bw - 4;
+    x = qBound(avail.left() + 8, x, qMax(avail.left() + 8, avail.right() - bw - 7));
+    int y = sprite.bottom() - bh + 8; // 气泡底部与精灵大致对齐
+    y = qBound(avail.top() + 8, y, qMax(avail.top() + 8, avail.bottom() - bh - 7));
+    m_bubble->move(x, y);
+    if (auto* card = static_cast<BubbleCard*>(m_bubbleCard)) {
+        const bool tailOnLeft = sprite.center().x() < x + bw / 2;
+        card->setTail(tailOnLeft, sprite.center().y() - y - 8);
+    }
+}
+
+void DesktopSprite::setBubbleBusy(bool busy)
+{
+    if (m_bubbleCopyBtn)
+        m_bubbleCopyBtn->setEnabled(!busy);
+    if (m_bubbleCollectBtn)
+        m_bubbleCollectBtn->setEnabled(!busy);
+}
+
+void DesktopSprite::updateBubble(const QString& title, const QString& text,
+                                 BubbleKind kind)
+{
+    buildBubble();
+    m_bubbleKind = kind;
+    QString badge, badgeKind, defaultTitle;
+    switch (kind) {
+    case BubbleKind::Ocr:
+        badge = QStringLiteral("OCR"); badgeKind = QStringLiteral("ocr");
+        defaultTitle = QStringLiteral("识别结果"); break;
+    case BubbleKind::Translate:
+        badge = QStringLiteral("翻译"); badgeKind = QStringLiteral("translate");
+        defaultTitle = QStringLiteral("翻译结果"); break;
+    case BubbleKind::Error:
+        badge = QStringLiteral("出错"); badgeKind = QStringLiteral("error");
+        defaultTitle = QStringLiteral("出错了"); break;
+    case BubbleKind::Info:
+        badge = QStringLiteral("提示"); badgeKind = QStringLiteral("info");
+        defaultTitle = QStringLiteral("提示"); break;
+    }
+    m_bubbleBadge->setText(badge);
+    m_bubbleBadge->setProperty("kind", badgeKind);
+    if (QStyle* s = m_bubbleBadge->style()) {
+        s->unpolish(m_bubbleBadge);
+        s->polish(m_bubbleBadge);
+    }
+    m_bubbleTitle->setText(title.isEmpty() ? defaultTitle : title);
+    m_bubbleText->setPlainText(text);
+    m_bubbleText->moveCursor(QTextCursor::Start);
+    m_bubbleHint->clear();
+    m_bubbleHint->hide();
+    setBubbleBusy(false);
+
+    const bool wasVisible = m_bubble->isVisible() && m_bubbleOpen;
+    m_bubbleOpen = true;
+    positionBubble();
+    m_bubble->show();
+    m_bubble->raise();
+    if (!wasVisible) {
+        // 入场：180ms 淡入 + 轻微上浮（克制）
+        fadeInWidget(m_bubble, 180);
+        const QPoint target = m_bubble->pos();
+        m_bubble->move(target + QPoint(0, 8));
+        m_bubbleAnimating = true;
+        auto* anim = new QPropertyAnimation(m_bubble, "pos", m_bubble);
+        anim->setDuration(180);
+        anim->setStartValue(target + QPoint(0, 8));
+        anim->setEndValue(target);
+        anim->setEasingCurve(QEasingCurve::OutCubic);
+        connect(anim, &QPropertyAnimation::finished, this, [this] {
+            m_bubbleAnimating = false;
+            if (m_bubbleOpen)
+                positionBubble(); // 动画期间精灵动过则重新贴齐
+        });
+        anim->start(QAbstractAnimation::DeleteWhenStopped);
+    }
+}
+
+void DesktopSprite::showBubbleResult(const QString& title, const QString& text,
+                                     BubbleKind kind)
+{
+    m_bubbleImage = QImage();
+    m_bubbleThenTranslate = (kind == BubbleKind::Translate);
+    // 同步填入小窗，「完整面板」打开即见同一结果（原面板入口保留）
+    if (kind == BubbleKind::Ocr && m_ocrText) {
+        m_ocrText->setPlainText(text);
+        updateOcrStats();
+    } else if (kind == BubbleKind::Translate && m_dst) {
+        m_dst->setPlainText(text);
+        updateTranslateCounts();
+    }
+    updateBubble(title, text, kind);
+}
+
+void DesktopSprite::showBubbleResult(const QString& title, const QString& text,
+                                     const QString& kind)
+{
+    const QString k = kind.trimmed().toLower();
+    showBubbleResult(title, text,
+                     k == QLatin1String("ocr") ? BubbleKind::Ocr
+                     : k == QLatin1String("translate") ? BubbleKind::Translate
+                     : k == QLatin1String("error") ? BubbleKind::Error
+                                                   : BubbleKind::Info);
+}
+
+void DesktopSprite::hideBubble()
+{
+    m_bubbleOpen = false;
+    if (m_bubble && m_bubble->isVisible()) {
+        QPointer<QWidget> bubble = m_bubble;
+        fadeOutWidget(m_bubble, 130, [this, bubble] { // B 动效退出 130
+            if (bubble && !m_bubbleOpen) {
+                bubble->hide();
+                bubble->setGraphicsEffect(nullptr);
+            }
+        });
+    }
+}
+
+bool DesktopSprite::isBubbleVisible() const
+{
+    return m_bubbleOpen && m_bubble && m_bubble->isVisible();
+}
+
+bool DesktopSprite::recognizeImageInBubble(const QImage& image, bool thenTranslate)
+{
+    // 不可用一律在启动识别前返回 false，调用方可回退完整面板
+    if (image.isNull() || !isVisible() || m_ocrBusy)
+        return false;
+    if (thenTranslate && (!m_settings || !m_translator))
+        return false;
+    if (m_dockHideTimer)
+        m_dockHideTimer->stop();
+    if (m_dockHidden) { // 半隐藏时先探出，气泡贴探出后的精灵
+        m_dockHidden = false;
+        slideTo(dockedPosition(false));
+    }
+    m_bubbleImage = image;
+    m_bubbleThenTranslate = thenTranslate;
+    recognizeImageInternal(image, thenTranslate, true);
+    return true;
+}
+
+void DesktopSprite::moveEvent(QMoveEvent* e)
+{
+    QWidget::moveEvent(e);
+    if (m_bubble && m_bubble->isVisible() && !m_bubbleAnimating)
+        positionBubble(); // 气泡跟随精灵（含贴边滑动）
+}
+
 void DesktopSprite::showMode(Mode mode)
 {
     if (!m_stack)
@@ -1324,11 +1741,13 @@ void DesktopSprite::showMode(Mode mode)
     m_stack->setCurrentIndex(idx);
     m_ocrTabBtn->setChecked(ocr);
     m_transTabBtn->setChecked(!ocr);
+    m_ocrTabBtn->setIcon(lineIcon(IconKind::Scan, ocr ? kAccent : kMutedText));
+    m_transTabBtn->setIcon(lineIcon(IconKind::Globe, ocr ? kMutedText : kAccent));
     // 分段白胶囊滑到选中项；内容页轻淡入
     if (auto* track = static_cast<SegmentedTrack*>(m_segTrack))
         track->setIndex(idx, true);
     if (changed)
-        fadeInWidget(m_stack->currentWidget(), 170);
+        fadeInWidget(m_stack->currentWidget(), 180);
     if (!ocr && m_src && m_src->toPlainText().trimmed().isEmpty())
         m_src->setFocus(Qt::OtherFocusReason);
 }
@@ -1353,7 +1772,12 @@ void DesktopSprite::hideEvent(QHideEvent* e)
     if (m_wheel && m_wheel->isVisible())
         m_wheel->hide();
     if (m_panel && m_panel->isVisible())
-        collapsePanel();
+        hidePanelNow();
+    if (m_bubble && m_bubble->isVisible()) {
+        m_bubbleOpen = false;
+        m_bubble->setGraphicsEffect(nullptr);
+        m_bubble->hide();
+    }
     QWidget::hideEvent(e);
 }
 
@@ -1374,8 +1798,15 @@ void DesktopSprite::updateHeaderStatus()
                                       : QStringLiteral("未配置");
     const QString target = m_target ? Translator::langDisplayName(m_target->currentData().toString())
                                     : QStringLiteral("—");
-    m_headerStatus->setText(QStringLiteral("%1 · %2 · → %3")
-                                .arg(engine, shortModelName(), target));
+    const bool busy = m_ocrBusy || m_transBusy;
+    const QString dot = busy ? QStringLiteral("#2F7CF6") : QStringLiteral("#22B573");
+    const QString state = m_ocrBusy ? QStringLiteral("识别中")
+                          : m_transBusy ? QStringLiteral("翻译中")
+                                        : QStringLiteral("就绪 · 本地 OCR");
+    m_headerStatus->setText(
+        QStringLiteral("<font color=\"%1\">●</font> %2 · %3 · %4 → %5")
+            .arg(dot, state, shortModelName().toHtmlEscaped(),
+                 engine.toHtmlEscaped(), target.toHtmlEscaped()));
 }
 
 void DesktopSprite::refreshHistoryLists()
@@ -1422,6 +1853,8 @@ void DesktopSprite::setVocabStore(VocabStore* store)
     installDictionaryLookup(m_ocrText, m_settings, m_vocabStore);
     installDictionaryLookup(m_src, m_settings, m_vocabStore);
     installDictionaryLookup(m_dst, m_settings, m_vocabStore);
+    if (m_bubbleText)
+        installDictionaryLookup(m_bubbleText, m_settings, m_vocabStore);
 }
 
 // ================================================================ 设置同步
@@ -1458,7 +1891,14 @@ void DesktopSprite::recreateTranslator()
                 const QString fixed = Glossary::fixTranslated(
                     text, m_settings && m_settings->glossaryEnabled);
                 m_dst->setPlainText(fixed);
-                fadeInWidget(m_dst, 200); // 结果出现轻淡入
+                fadeInWidget(m_dst, 180); // 结果出现轻淡入
+                if (m_bubbleAwaitingTranslate) {
+                    m_bubbleAwaitingTranslate = false;
+                    updateBubble(QStringLiteral("翻译结果"),
+                                 QStringLiteral("原文\n%1\n\n译文\n%2")
+                                     .arg(m_bubbleOriginal, fixed),
+                                 BubbleKind::Translate);
+                }
                 m_transHistoryData.removeIf(
                     [this](const QPair<QString, QString>& p) { return p.first == m_requestText; });
                 m_transHistoryData.prepend({m_requestText, fixed});
@@ -1497,6 +1937,13 @@ void DesktopSprite::recreateTranslator()
         }
         showFeedback(false, QStringLiteral("出错"));
         setStatus(QStringLiteral("翻译失败：%1").arg(err), true);
+        if (m_bubbleAwaitingTranslate) {
+            m_bubbleAwaitingTranslate = false;
+            updateBubble(QStringLiteral("翻译失败"),
+                         QStringLiteral("原文\n%1\n\n翻译失败：%2")
+                             .arg(m_bubbleOriginal, err),
+                         BubbleKind::Error);
+        }
     });
 }
 
@@ -1551,17 +1998,37 @@ void DesktopSprite::recognizeClipboard()
 
 void DesktopSprite::recognizeImage(const QImage& image, bool thenTranslate)
 {
+    recognizeImageInternal(image, thenTranslate, false);
+}
+
+void DesktopSprite::recognizeImageInternal(const QImage& image, bool thenTranslate,
+                                           bool inBubble)
+{
     if (image.isNull())
         return;
     // 新截图先取消在途/排队翻译，旧译文绝不填进新原文（错配修复）
+    m_bubbleAwaitingOcr = false;
+    m_bubbleAwaitingTranslate = false;
     cancelTranslate();
     ++m_ocrSeq;
     m_ocrBusy = true;
     m_ocrLang.clear();
     m_feedbackKind = 0;
 
-    openPanel();
-    showMode(thenTranslate ? Mode::Translate : Mode::Ocr);
+    if (inBubble) {
+        // 气泡模式：不展开小窗，结果直达气泡（小窗字段仍同步填，完整面板可见）
+        showMode(thenTranslate ? Mode::Translate : Mode::Ocr);
+        m_bubbleAwaitingOcr = true;
+        updateBubble(thenTranslate ? QStringLiteral("翻译中…")
+                                   : QStringLiteral("识别中…"),
+                     QStringLiteral("正在识别选区文字…"),
+                     thenTranslate ? BubbleKind::Translate : BubbleKind::Ocr);
+        setBubbleBusy(true);
+    } else {
+        hideBubble();
+        openPanel();
+        showMode(thenTranslate ? Mode::Translate : Mode::Ocr);
+    }
     m_settingText = true;
     m_src->clear();
     m_settingText = false;
@@ -1577,7 +2044,7 @@ void DesktopSprite::recognizeImage(const QImage& image, bool thenTranslate)
     const qint64 startMs = QDateTime::currentMSecsSinceEpoch();
     auto* watcher = new QFutureWatcher<OcrResult>(this);
     connect(watcher, &QFutureWatcher<OcrResult>::finished, this,
-            [this, watcher, seq, thenTranslate, startMs] {
+            [this, watcher, seq, thenTranslate, inBubble, startMs] {
                 watcher->deleteLater();
                 if (seq != m_ocrSeq)
                     return; // 已清空或已有更新的一次识别请求
@@ -1591,6 +2058,12 @@ void DesktopSprite::recognizeImage(const QImage& image, bool thenTranslate)
                 if (!r.ok) {
                     showFeedback(false, QStringLiteral("出错"));
                     setStatus(QStringLiteral("OCR 失败：%1").arg(r.error), true);
+                    if (inBubble) {
+                        m_bubbleAwaitingOcr = false;
+                        updateBubble(QStringLiteral("识别失败"),
+                                     QStringLiteral("OCR 失败：%1").arg(r.error),
+                                     BubbleKind::Error);
+                    }
                     return;
                 }
                 const QString text = r.joined();
@@ -1599,6 +2072,14 @@ void DesktopSprite::recognizeImage(const QImage& image, bool thenTranslate)
                 if (r.lines.isEmpty()) {
                     showFeedback(false, QStringLiteral("无文字"));
                     setStatus(QStringLiteral("没有识别到文字（识别语言：%1）").arg(r.lang));
+                    if (inBubble) {
+                        m_bubbleAwaitingOcr = false;
+                        updateBubble(QStringLiteral("没有识别到文字"),
+                                     QStringLiteral("选区里没有识别到文字（识别语言：%1）。"
+                                                    "可换个选区重试，或打开完整面板查看。")
+                                         .arg(r.lang),
+                                     BubbleKind::Info);
+                    }
                     return;
                 }
                 m_ocrHistoryData.removeAll(text);
@@ -1611,10 +2092,43 @@ void DesktopSprite::recognizeImage(const QImage& image, bool thenTranslate)
                     m_src->setPlainText(text);
                     m_settingText = false;
                     updateTranslateCounts();
+                    if (inBubble && text.size() > kMaxTranslateChars) {
+                        m_bubbleAwaitingOcr = false;
+                        updateBubble(QStringLiteral("原文过长"),
+                                     QStringLiteral("原文\n%1\n\n文字过长（%2 字），"
+                                                    "单次翻译请控制在 %3 字以内。")
+                                         .arg(text).arg(text.size())
+                                         .arg(kMaxTranslateChars),
+                                     BubbleKind::Error);
+                        return;
+                    }
+                    if (inBubble) {
+                        m_bubbleOriginal = text;
+                        updateBubble(QStringLiteral("翻译中…"),
+                                     QStringLiteral("原文\n%1\n\n译文\n翻译中…").arg(text),
+                                     BubbleKind::Translate);
+                        setBubbleBusy(true);
+                    }
                     startTranslate();
+                    if (inBubble) {
+                        // startTranslate 内含 cancelTranslate，之后再置等待标记，
+                        // 避免被自己的取消钩子误报「已取消」
+                        m_bubbleAwaitingOcr = false;
+                        m_bubbleAwaitingTranslate = m_transBusy;
+                        if (!m_transBusy)
+                            updateBubble(QStringLiteral("翻译未启动"),
+                                         QStringLiteral("原文\n%1\n\n翻译未能启动，"
+                                                        "请打开完整面板查看状态。").arg(text),
+                                         BubbleKind::Error);
+                    }
                 } else {
                     m_ocrText->setPlainText(text);
-                    fadeInWidget(m_ocrText, 200); // 识别结果出现轻淡入
+                    fadeInWidget(m_ocrText, 180); // 识别结果出现轻淡入
+                    if (inBubble) {
+                        m_bubbleAwaitingOcr = false;
+                        updateBubble(QStringLiteral("识别结果"), text,
+                                     BubbleKind::Ocr);
+                    }
                     showFeedback(true, QStringLiteral("完成"));
                     setStatus(QStringLiteral("识别完成 · 语言：%1 · %2 行 · %3 字 · 模型：%4 · 耗时 %5 秒")
                                   .arg(r.lang)
@@ -1630,6 +2144,12 @@ void DesktopSprite::recognizeImage(const QImage& image, bool thenTranslate)
 void DesktopSprite::clearOcr()
 {
     ++m_ocrSeq; // 使在途识别结果失效，清空后不被覆盖
+    if (m_bubbleAwaitingOcr) {
+        m_bubbleAwaitingOcr = false;
+        if (isBubbleVisible())
+            updateBubble(QStringLiteral("识别已取消"),
+                         QStringLiteral("识别已取消。"), BubbleKind::Info);
+    }
     m_ocrBusy = false;
     m_modelBadge->setText(shortModelName());
     updateBusyUi();
@@ -1669,6 +2189,13 @@ void DesktopSprite::exportOcrText()
 
 void DesktopSprite::cancelTranslate()
 {
+    if (m_bubbleAwaitingTranslate) {
+        m_bubbleAwaitingTranslate = false;
+        if (isBubbleVisible())
+            updateBubble(QStringLiteral("翻译已取消"),
+                         QStringLiteral("原文\n%1\n\n翻译已取消。").arg(m_bubbleOriginal),
+                         BubbleKind::Info);
+    }
     if (m_debounce)
         m_debounce->stop();
     m_pendingRetranslate = false;
@@ -1825,8 +2352,9 @@ void DesktopSprite::updateBusyUi()
         m_ocrShotBtn->setEnabled(!m_ocrBusy);
     if (m_transShotBtn)
         m_transShotBtn->setEnabled(!m_ocrBusy);
+    updateHeaderStatus(); // 就绪/忙碌状态点同步
     if (m_ocrTabBtn)
-        m_ocrTabBtn->setText(m_ocrBusy ? QStringLiteral("OCR 识别中…") : QStringLiteral("OCR 文字提取"));
+        m_ocrTabBtn->setText(m_ocrBusy ? QStringLiteral("识别中…") : QStringLiteral("文字识别"));
     update();
 }
 
@@ -1883,8 +2411,8 @@ void DesktopSprite::paintEvent(QPaintEvent*)
     {
         const qreal shScale = 1.0 - bob * 0.03;
         QRadialGradient sh(QPointF(width() / 2.0, height() - 7), 30 * shScale);
-        sh.setColorAt(0.0, QColor(30, 90, 120, 70));
-        sh.setColorAt(1.0, QColor(30, 90, 120, 0));
+        sh.setColorAt(0.0, QColor(31, 41, 64, 52));
+        sh.setColorAt(1.0, QColor(31, 41, 64, 0));
         p.setPen(Qt::NoPen);
         p.setBrush(sh);
         p.drawEllipse(QPointF(width() / 2.0, height() - 8), 30 * shScale, 6.5);
@@ -1893,17 +2421,15 @@ void DesktopSprite::paintEvent(QPaintEvent*)
     // 状态光环：出错红 / 完成绿 / 识别中青色脉冲 / 悬停或展开浅蓝
     QColor halo;
     if (m_feedbackKind == 2)
-        halo = QColor(0xE0, 0x65, 0x5F, 200);
+        halo = QColor(0xD6, 0x45, 0x45, 200);
     else if (m_feedbackKind == 1)
-        halo = QColor(0x35, 0xB5, 0x8F, 200);
+        halo = QColor(0x22, 0xB5, 0x73, 200);
     else if (m_ocrBusy)
-        halo = QColor::fromRgbF(UiStyle::accentColor().lighter(135).redF(),
-                                UiStyle::accentColor().lighter(135).greenF(),
-                                UiStyle::accentColor().lighter(135).blueF(),
-                                (130 + int(70 * (0.5 + 0.5 * std::sin(m_frames * 0.3)))) / 255.0);
+        halo = QColor(kAccent.red(), kAccent.green(), kAccent.blue(),
+                      130 + int(70 * (0.5 + 0.5 * std::sin(m_frames * 0.3))));
     else if (m_hover || m_panelOpen) {
-        const QColor hi = UiStyle::accentColor().lighter(135);
-        halo = QColor(hi.red(), hi.green(), hi.blue(), m_panelOpen ? 150 : 100);
+        halo = QColor(kAccent.red(), kAccent.green(), kAccent.blue(),
+                      m_panelOpen ? 150 : 100);
     }
     if (halo.isValid()) {
         p.setPen(QPen(halo, 2.2));
@@ -1936,7 +2462,7 @@ void DesktopSprite::paintEvent(QPaintEvent*)
         }
     } else {
         // 资源缺失时的占位（不应发生）：强调色浅底圆角块 + 问号
-        const QColor acc = UiStyle::accentColor();
+        const QColor acc = kAccent;
         p.setPen(QPen(acc.lighter(150), 1.6));
         p.setBrush(acc.lighter(190));
         p.drawRoundedRect(area, 24, 24);
@@ -1952,7 +2478,7 @@ void DesktopSprite::paintEvent(QPaintEvent*)
     if (m_ocrBusy && !m_sprite.isNull()) {
         const qreal t = (m_frames % 44) / 44.0;
         const qreal y = spriteRect.top() + t * spriteRect.height();
-        const QColor scan = UiStyle::accentColor().lighter(135);
+        const QColor scan = kAccent.lighter(120);
         QLinearGradient band(spriteRect.left(), 0, spriteRect.right(), 0);
         band.setColorAt(0.0, QColor(scan.red(), scan.green(), scan.blue(), 0));
         band.setColorAt(0.5, QColor(scan.red(), scan.green(), scan.blue(), 95));
@@ -1971,7 +2497,7 @@ void DesktopSprite::paintEvent(QPaintEvent*)
 
     // 贴边半隐藏提示：露出部分朝屏幕内侧画蓝青小箭头，示意悬停可探出
     if (m_dockHidden && m_dockEdge != DockEdge::None) {
-        p.setPen(QPen(QColor(0x2E, 0x9F, 0xC9, 220), 2.6, Qt::SolidLine,
+        p.setPen(QPen(QColor(kAccent.red(), kAccent.green(), kAccent.blue(), 220), 2.6, Qt::SolidLine,
                       Qt::RoundCap, Qt::RoundJoin));
         p.setBrush(Qt::NoBrush);
         const qreal cx = width() / 2.0;
@@ -2007,8 +2533,8 @@ void DesktopSprite::paintEvent(QPaintEvent*)
         const int tw = p.fontMetrics().horizontalAdvance(m_feedbackText) + 22;
         const QRectF pill((width() - tw) / 2.0, height() - 25, tw, 20);
         p.setPen(Qt::NoPen);
-        p.setBrush(m_feedbackKind == 1 ? QColor(0x2E, 0xA8, 0x7E, 238)
-                                       : QColor(0xD9, 0x5A, 0x52, 238));
+        p.setBrush(m_feedbackKind == 1 ? QColor(0x1F, 0xA4, 0x63, 238)
+                                       : QColor(0xD6, 0x45, 0x45, 238));
         p.drawRoundedRect(pill, 10, 10);
         p.setPen(Qt::white);
         p.drawText(pill, Qt::AlignCenter, m_feedbackText);

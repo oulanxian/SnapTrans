@@ -126,6 +126,7 @@ private:
     QSpinBox* m_proxyPort = nullptr;
     QLabel* m_statusProxyMode = nullptr;
     QLabel* m_statusProxyAddr = nullptr;
+    QLabel* m_statusNetEngine = nullptr; // 网络页当前翻译引擎（随自动保存刷新）
 
     // 截图保存
     QComboBox* m_captureDelay = nullptr;   // 延时截图秒数 0/3/5/10

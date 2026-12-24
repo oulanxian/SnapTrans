@@ -1,5 +1,7 @@
 #include "pinwindow.h"
 
+#include "uistyle.h"
+
 #include <QAction>
 #include <QApplication>
 #include <QBuffer>
@@ -240,11 +242,11 @@ bool PinWindow::textImage(const QString& text, QImage* out)
         const int lh = fm.lineSpacing() + 2;
         const int h = qMin(14 + lines * lh + 14, 4096);
         QImage img(640, h, QImage::Format_ARGB32);
-        img.fill(QColor(252, 253, 254));
+        img.fill(QColor(255, 255, 255)); // B 白卡
         QPainter p2(&img);
         p2.setRenderHint(QPainter::TextAntialiasing);
         p2.setFont(f);
-        p2.setPen(QColor(28, 38, 46));
+        p2.setPen(QColor(0x2A, 0x2F, 0x36)); // B 墨色
         p2.drawText(QRect(20, 14, img.width() - 40, h - 28),
                     Qt::TextWordWrap | Qt::TextWrapAnywhere, body);
         p2.end();
@@ -404,6 +406,8 @@ QMenu* PinWindow::buildMenu()
     auto* opacityMenu = menu->addMenu(QStringLiteral("不透明度"));
     auto* sliderAction = new QWidgetAction(opacityMenu);
     auto* sliderHost = new QWidget(opacityMenu);
+    sliderHost->setStyleSheet(QStringLiteral(
+        "background:transparent; color:#2A2F36;")); // B 白菜单内透明底墨字
     auto* sliderLay = new QHBoxLayout(sliderHost);
     sliderLay->setContentsMargins(10, 4, 10, 4);
     sliderLay->setSpacing(8);
@@ -492,6 +496,10 @@ QMenu* PinWindow::buildMenu()
     menu->addAction(QStringLiteral("保存图片…"), this, &PinWindow::saveToFile);
     menu->addSeparator();
     menu->addAction(QStringLiteral("关闭贴图 (Esc/双击)"), this, &QWidget::close);
+    // B 白卡菜单（含全部子菜单）：发丝线圆角、选中浅蓝
+    UiStyle::styleMenu(menu, false);
+    for (QMenu* sub : menu->findChildren<QMenu*>())
+        UiStyle::styleMenu(sub, false);
     return menu;
 }
 
@@ -593,7 +601,7 @@ void PinWindow::paintEvent(QPaintEvent*)
     // 直角（含 0°）时画包围框边框；任意角时边框是斜图外的大矩形，只会碍眼
     const qreal quarter = std::fmod(m_rotation, 90.0);
     if (qFuzzyIsNull(quarter) || qFuzzyCompare(quarter, 90.0)) {
-        p.setPen(QPen(QColor(20, 136, 166, 160), 1));
+        p.setPen(QPen(QColor(0x2A, 0x2F, 0x36, 90), 1)); // B 发丝边框
         p.drawRect(rect().adjusted(0, 0, -1, -1));
     }
 }

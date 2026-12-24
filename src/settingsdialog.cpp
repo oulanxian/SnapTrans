@@ -81,7 +81,8 @@ public:
     {
         setProperty("capture", true);
         setCursor(Qt::PointingHandCursor);
-        setMinimumWidth(200);
+        setFixedWidth(320);
+        setMinimumHeight(40);
         setToolTip(QStringLiteral("点击后按下新的组合键；Backspace 清除（禁用），Esc 取消"));
         refreshText();
         connect(this, &QPushButton::clicked, this, [this] { setListening(true); });
@@ -210,8 +211,8 @@ QVBoxLayout* addSection(QVBoxLayout* pageLay, QWidget* page, const QString& titl
 {
     auto* card = UiStyle::card(page);
     auto* body = new QVBoxLayout(card);
-    body->setContentsMargins(16, 12, 16, 14);
-    body->setSpacing(8);
+    body->setContentsMargins(16, 14, 16, 16);
+    body->setSpacing(10);
     body->addWidget(UiStyle::section(title, card));
     pageLay->addWidget(card);
     return body;
@@ -236,7 +237,7 @@ QPixmap spriteAvatar(int size)
     QPainterPath clip;
     clip.addEllipse(out.rect());
     painter.setClipPath(clip);
-    painter.fillRect(out.rect(), QColor(0xE3, 0xF1, 0xF8));
+    painter.fillRect(out.rect(), QColor(0xEA, 0xF2, 0xFE));
     if (!sprite.isNull()) {
         const qreal sx = sprite.width() / 1247.0;
         const qreal sy = sprite.height() / 1598.0;
@@ -244,7 +245,7 @@ QPixmap spriteAvatar(int size)
         painter.drawPixmap(out.rect(), sprite, head.intersected(sprite.rect()));
     }
     painter.setClipping(false);
-    painter.setPen(QPen(QColor(0xB9, 0xD9, 0xEA), 2.0));
+    painter.setPen(QPen(QColor(0xC9, 0xDD, 0xFB), 2.0));
     painter.setBrush(Qt::NoBrush);
     painter.drawEllipse(out.rect().adjusted(1, 1, -1, -1));
     out.setDevicePixelRatio(2.0);
@@ -255,10 +256,11 @@ QPixmap spriteAvatar(int size)
 QLabel* addStatusRow(QVBoxLayout* body, QWidget* page, const QString& label, const QString& value)
 {
     auto* row = new QHBoxLayout;
-    row->setSpacing(14);
+    row->setSpacing(16);
     auto* name = new QLabel(label, page);
     name->setProperty("role", "formLabel");
-    name->setFixedWidth(92);
+    name->setFixedWidth(124);
+    name->setWordWrap(true);
     auto* val = new QLabel(value, page);
     val->setProperty("role", "formValue");
     val->setWordWrap(true);
@@ -300,13 +302,37 @@ QString aiDefaultBaseUrl(const QString& protocol)
     return QStringLiteral("https://api.openai.com");
 }
 
+// OCR 模型目录探测：返回实际存在的目录（空 = 未找到），与 ocr.cpp 查找规则一致
+QString ocrModelDir(const QString& tier)
+{
+    const QString appDir = QCoreApplication::applicationDirPath();
+    QStringList names{QStringLiteral("ppocrv6-") + tier};
+    if (tier == QLatin1String("small"))
+        names << QStringLiteral("ppocrv6"); // 兼容旧目录布局
+    for (const QString& base : {appDir + QStringLiteral("/models"),
+                                appDir + QStringLiteral("/../models")})
+        for (const QString& name : names) {
+            const QString dir = QDir::cleanPath(base + QLatin1Char('/') + name);
+            if (QFileInfo(dir).isDir())
+                return dir;
+        }
+    return QString();
+}
+
+QString ocrTierName(const QString& tier)
+{
+    if (tier == QLatin1String("tiny")) return QStringLiteral("Tiny（最快）");
+    if (tier == QLatin1String("medium")) return QStringLiteral("Medium（精度优先）");
+    return QStringLiteral("Small（均衡，默认）");
+}
+
 QString pageDescription(const QString& title)
 {
     if (title == QStringLiteral("常规"))
         return QStringLiteral("界面、启动与配置备份，所有更改自动保存并立即生效");
     if (title == QStringLiteral("快捷键"))
         return QStringLiteral("点击按键框后直接按下新的组合键，全局热键立即更新");
-    if (title == QStringLiteral("OCR"))
+    if (title == QStringLiteral("OCR 识别"))
         return QStringLiteral("识别模型等级与精度、速度之间的取舍");
     if (title == QStringLiteral("翻译"))
         return QStringLiteral("翻译引擎、目标语言与 AI 模型连接");
@@ -319,7 +345,7 @@ QString pageDescription(const QString& title)
     return QString();
 }
 
-// 设置左侧导航条目：自绘图标胶囊 + 文字，激活态强调色渐变底与左侧指示条，
+// 设置左侧导航条目（B 白导航）：图标 + 文字，激活态浅蓝胶囊蓝字蓝图标，
 // 悬停带 160ms 缓动渐变，避免系统按钮的"WinForm"既视感。
 class NavButton : public QPushButton
 {
@@ -328,7 +354,7 @@ public:
         : QPushButton(parent), m_iconName(iconName), m_text(text)
     {
         setObjectName(QStringLiteral("navItem"));
-        setFixedHeight(46);
+        setFixedHeight(44);
         setCursor(Qt::PointingHandCursor);
         setFocusPolicy(Qt::TabFocus);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
@@ -348,7 +374,7 @@ public:
         update();
     }
 
-    QSize sizeHint() const override { return QSize(184, 46); }
+    QSize sizeHint() const override { return QSize(184, 44); }
 
 protected:
     void enterEvent(QEnterEvent* event) override
@@ -363,70 +389,39 @@ protected:
     }
     void paintEvent(QPaintEvent*) override
     {
+        // B 白导航：激活为浅蓝胶囊（默认 #EAF2FE）+ 蓝字蓝图标，随强调色预设派生；
+        // 悬停中性浅灰，图标裸排不套胶囊
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
-        const QRectF r = QRectF(rect()).adjusted(0.5, 1.5, -0.5, -1.5);
         const QColor acc = UiStyle::accentColor();
-
+        const QRectF r = QRectF(rect()).adjusted(0.5, 1.5, -0.5, -1.5);
         if (m_active) {
-            QLinearGradient g(r.topLeft(), r.topRight());
-            g.setColorAt(0.0, mix(QColor(Qt::white), acc, 0.18));
-            g.setColorAt(1.0, mix(QColor(Qt::white), acc, 0.07));
-            p.setPen(QPen(mix(QColor(Qt::white), acc, 0.25), 1.0));
-            p.setBrush(g);
-            p.drawRoundedRect(r, 12, 12);
-            // 左侧强调指示条
             p.setPen(Qt::NoPen);
-            p.setBrush(acc);
-            p.drawRoundedRect(QRectF(r.left() + 1, r.center().y() - 9, 3, 18), 1.5, 1.5);
+            p.setBrush(mix(QColor(Qt::white), acc, 0.10));
+            p.drawRoundedRect(r, 10, 10);
         } else if (m_hover > 0.001) {
-            QColor hc = acc;
-            hc.setAlphaF(0.065 * m_hover);
             p.setPen(Qt::NoPen);
-            p.setBrush(hc);
-            p.drawRoundedRect(r, 12, 12);
+            p.setBrush(mix(QColor(Qt::white), QColor(0xEE, 0xF0, 0xF3), m_hover));
+            p.drawRoundedRect(r, 10, 10);
         }
         if (hasFocus() && !m_active) {
             QColor fc = acc;
-            fc.setAlpha(120);
+            fc.setAlpha(110);
             p.setPen(QPen(fc, 1.0));
             p.setBrush(Qt::NoBrush);
-            p.drawRoundedRect(r.adjusted(1, 1, -1, -1), 11, 11);
+            p.drawRoundedRect(r.adjusted(1, 1, -1, -1), 9, 9);
         }
-
-        // 图标胶囊：激活时强调色渐变 + 柔和投影，平时浅灰底随悬停染上主题色
-        const QRectF tile(r.left() + 16, r.center().y() - 15, 30, 30);
-        if (m_active) {
-            QLinearGradient tg(tile.topLeft(), tile.bottomRight());
-            tg.setColorAt(0.0, acc.lighter(118));
-            tg.setColorAt(1.0, acc);
-            p.setPen(Qt::NoPen);
-            p.setBrush(QColor(acc.red(), acc.green(), acc.blue(), 46));
-            p.drawRoundedRect(tile.translated(0, 2), 9, 9);
-            p.setBrush(tg);
-            p.drawRoundedRect(tile, 9, 9);
-        } else {
-            const QColor rest = mix(QColor(0xEE, 0xF3, 0xF6), QColor(Qt::white), 0.25);
-            p.setPen(Qt::NoPen);
-            p.setBrush(mix(rest, mix(QColor(Qt::white), acc, 0.18), m_hover));
-            p.drawRoundedRect(tile, 9, 9);
-        }
-        const QColor iconColor = m_active
-            ? QColor(Qt::white)
-            : mix(QColor(0x5E, 0x76, 0x82), acc.darker(125), m_hover * 0.85);
-        const QPixmap pm = UiStyle::lineIcon(m_iconName, iconColor, 17).pixmap(17, 17);
-        p.drawPixmap(QPointF(tile.center().x() - 8.5, tile.center().y() - 8.5), pm);
-
+        const QColor iconColor = m_active ? acc : QColor(0x7A, 0x82, 0x8F);
+        const QPixmap pm = UiStyle::lineIcon(m_iconName, iconColor, 18).pixmap(18, 18);
+        p.drawPixmap(QPointF(r.left() + 14, r.center().y() - 9), pm);
         QFont f = font();
         f.setPixelSize(13);
         f.setWeight(m_active ? QFont::DemiBold : QFont::Medium);
         p.setFont(f);
-        p.setPen(m_active ? acc.darker(138)
-                          : mix(QColor(0x3D, 0x53, 0x5F), acc.darker(122), m_hover * 0.8));
-        const QRectF tr(tile.right() + 11, r.top(), r.right() - tile.right() - 20, r.height());
-        p.drawText(tr, Qt::AlignVCenter | Qt::AlignLeft, m_text);
+        p.setPen(m_active ? acc.darker(112) : QColor(0x3D, 0x45, 0x52));
+        p.drawText(QRectF(r.left() + 44, r.top(), r.width() - 56, r.height()),
+                   Qt::AlignVCenter | Qt::AlignLeft, m_text);
     }
-
 private:
     static QColor mix(const QColor& a, const QColor& b, qreal t)
     {
@@ -460,7 +455,7 @@ public:
         , m_chevron(expanded ? 1.0 : 0.0)
     {
         setCursor(Qt::PointingHandCursor);
-        setFixedHeight(44);
+        setFixedHeight(46);
         setFocusPolicy(Qt::StrongFocus);
         setAccessibleName(title);
         setToolTip(expanded ? QStringLiteral("点击折叠") : QStringLiteral("点击展开"));
@@ -515,10 +510,8 @@ protected:
         const QColor acc = UiStyle::accentColor();
         const QRectF r = QRectF(rect()).adjusted(6, 5, -6, -5);
         if (m_hover > 0.001) {
-            QColor hc = acc;
-            hc.setAlphaF(0.06 * m_hover);
             p.setPen(Qt::NoPen);
-            p.setBrush(hc);
+            p.setBrush(QColor(0xF1, 0xF3, 0xF6));
             p.drawRoundedRect(r, 9, 9);
         }
         if (hasFocus()) {
@@ -528,33 +521,38 @@ protected:
             p.setBrush(Qt::NoBrush);
             p.drawRoundedRect(r, 9, 9);
         }
-        // 左侧强调色竖条
+        // 左侧小圆点：展开为强调色，折叠为浅灰
         p.setPen(Qt::NoPen);
-        p.setBrush(acc);
-        p.drawRoundedRect(QRectF(15, height() / 2.0 - 7, 3, 14), 1.5, 1.5);
+        p.setBrush(m_expanded ? acc : QColor(0xD5, 0xDA, 0xE1));
+        p.drawEllipse(QPointF(16, height() / 2.0), 3.0, 3.0);
         // 标题
         QFont f = font();
-        f.setPixelSize(13);
+        f.setPixelSize(14);
         f.setWeight(QFont::DemiBold);
         p.setFont(f);
-        p.setPen(QColor(0x24, 0x38, 0x42));
+        p.setPen(QColor(0x1A, 0x1E, 0x28));
         const int titleX = 27;
+        const int titleW = QFontMetrics(f).horizontalAdvance(m_title);
         p.drawText(QRectF(titleX, 0, width() - titleX - 40, height()),
                    Qt::AlignVCenter | Qt::AlignLeft, m_title);
-        // 摘要（未展开时提示里面有什么）
+        // 摘要（未展开时提示里面有什么）：紧跟标题实际宽度之后，超宽省略不截断标题
         if (!m_summary.isEmpty()) {
             QFont sf = font();
             sf.setPixelSize(11);
             p.setFont(sf);
-            p.setPen(QColor(0x7E, 0x93, 0x9D));
-            p.drawText(QRectF(titleX + 90, 0, width() - titleX - 140, height()),
-                       Qt::AlignVCenter | Qt::AlignRight, m_summary);
+            p.setPen(QColor(0x98, 0xA1, 0xAD));
+            const int sumX = titleX + titleW + 12;
+            const int sumW = width() - sumX - 40;
+            if (sumW > 40)
+                p.drawText(QRectF(sumX, 0, sumW, height()),
+                           Qt::AlignVCenter | Qt::AlignRight,
+                           QFontMetrics(sf).elidedText(m_summary, Qt::ElideRight, sumW));
         }
         // 箭头：折叠向右，展开向下，绕中心旋转
         p.save();
         p.translate(width() - 20.0, height() / 2.0);
         p.rotate(90.0 * m_chevron);
-        QPen pen(QColor(0x65, 0x7D, 0x89), 1.7);
+        QPen pen(QColor(0x98, 0xA1, 0xAD), 1.7);
         pen.setCapStyle(Qt::RoundCap);
         pen.setJoinStyle(Qt::RoundJoin);
         p.setPen(pen);
@@ -603,8 +601,8 @@ public:
         root->addWidget(m_header);
         m_body = new QWidget(this);
         auto* bl = new QVBoxLayout(m_body);
-        bl->setContentsMargins(13, 0, 13, 12);
-        bl->setSpacing(8);
+        bl->setContentsMargins(16, 2, 16, 14);
+        bl->setSpacing(10);
         root->addWidget(m_body);
         m_expanded = expanded;
         if (!expanded)
@@ -683,8 +681,8 @@ SettingsDialog::SettingsDialog(AppSettings* settings, QWidget* parent)
     QRect avail(0, 0, 900, 680);
     if (QScreen* screen = QGuiApplication::primaryScreen())
         avail = screen->availableGeometry();
-    setMinimumSize(qMin(780, avail.width()), qMin(600, avail.height()));
-    resize(qMin(920, avail.width()), qMin(700, avail.height()));
+    setMinimumSize(qMin(800, avail.width()), qMin(620, avail.height()));
+    resize(qMin(940, avail.width()), qMin(720, avail.height()));
 
     // 自动保存防抖：连续改动合并为一次落盘
     m_saveTimer = new QTimer(this);
@@ -708,8 +706,8 @@ SettingsDialog::SettingsDialog(AppSettings* settings, QWidget* parent)
     content->setObjectName(QStringLiteral("settingsContent"));
     shell->body()->addWidget(content);
     auto* root = new QVBoxLayout(content);
-    root->setContentsMargins(18, 4, 18, 16);
-    root->setSpacing(14);
+    root->setContentsMargins(16, 4, 16, 16);
+    root->setSpacing(12);
 
     // ---------------- 左侧导航 + 内容区 ----------------
     auto* bodyRow = new QHBoxLayout;
@@ -717,12 +715,12 @@ SettingsDialog::SettingsDialog(AppSettings* settings, QWidget* parent)
 
     auto* nav = new QFrame(content);
     nav->setObjectName(QStringLiteral("settingsNav"));
-    nav->setFixedWidth(198);
+    nav->setFixedWidth(208);
     auto* navLay = new QVBoxLayout(nav);
-    navLay->setContentsMargins(9, 12, 9, 10);
+    navLay->setContentsMargins(12, 14, 12, 12);
     navLay->setSpacing(4);
     const struct { const char* title; const char* icon; } kNavItems[] = {
-        {"常规", "settings"}, {"快捷键", "keyboard"}, {"OCR", "scan"},
+        {"常规", "settings"}, {"快捷键", "keyboard"}, {"OCR 识别", "scan"},
         {"翻译", "translate"}, {"网络", "network"}, {"截图保存", "camera"},
         {"云同步", "sync"},
     };
@@ -737,11 +735,11 @@ SettingsDialog::SettingsDialog(AppSettings* settings, QWidget* parent)
     auto* hintCard = new QFrame(nav);
     hintCard->setObjectName(QStringLiteral("navHintCard"));
     auto* hcl = new QVBoxLayout(hintCard);
-    hcl->setContentsMargins(11, 10, 11, 11);
-    hcl->setSpacing(6);
+    hcl->setContentsMargins(12, 12, 12, 12);
+    hcl->setSpacing(8);
     const QString version = QCoreApplication::applicationVersion();
     hcl->addWidget(UiStyle::badge(
-                       version.isEmpty() ? QStringLiteral("v0.3.0")
+                       version.isEmpty() ? QStringLiteral("v1.0.0")
                                          : QStringLiteral("v") + version, hintCard),
                    0, Qt::AlignLeft);
     auto* navHint = UiStyle::hint(
@@ -765,7 +763,7 @@ SettingsDialog::SettingsDialog(AppSettings* settings, QWidget* parent)
     buildCloudTab();
 
     for (QComboBox* combo : findChildren<QComboBox*>())
-        combo->setMinimumWidth(280);
+        combo->setMinimumWidth(300);
     showPage(0);
 }
 
@@ -780,7 +778,7 @@ void SettingsDialog::addPage(QWidget* page, const QString& title, const QString&
     if (auto* pageLay = qobject_cast<QVBoxLayout*>(page->layout()))
         pageLay->setContentsMargins(0, 0, 0, 0);
 
-    // 页面容器：顶部统一的页头（渐变图标徽章 + 大标题 + 一句说明），下方为页面内容
+    // 页面容器：顶部统一的页头（强调色图标块 + 22px 页题 + 一句说明），下方为页面内容
     auto* host = new QWidget(this);
     host->setObjectName(QStringLiteral("pageHost"));
     auto* hostLay = new QVBoxLayout(host);
@@ -791,9 +789,9 @@ void SettingsDialog::addPage(QWidget* page, const QString& title, const QString&
     hero->setSpacing(12);
     auto* tile = new QLabel(host);
     tile->setObjectName(QStringLiteral("pageIconTile"));
-    tile->setFixedSize(42, 42);
+    tile->setFixedSize(44, 44);
     tile->setAlignment(Qt::AlignCenter);
-    tile->setPixmap(UiStyle::lineIcon(iconName, QColor(Qt::white), 21).pixmap(21, 21));
+    tile->setPixmap(UiStyle::lineIcon(iconName, QColor(Qt::white), 22).pixmap(22, 22));
     hero->addWidget(tile, 0, Qt::AlignVCenter);
     auto* texts = new QVBoxLayout;
     texts->setSpacing(2);
@@ -839,7 +837,7 @@ void SettingsDialog::showPage(int index)
     eff->setOpacity(0.0);
     w->setGraphicsEffect(eff);
     auto* anim = new QPropertyAnimation(eff, "opacity", w);
-    anim->setDuration(170);
+    anim->setDuration(200);
     anim->setStartValue(0.0);
     anim->setEndValue(1.0);
     anim->setEasingCurve(QEasingCurve::OutCubic);
@@ -908,7 +906,7 @@ void SettingsDialog::buildGeneralTab()
     auto* page = new QWidget(this);
     auto* lay = new QVBoxLayout(page);
     lay->setContentsMargins(2, 2, 6, 2);
-    lay->setSpacing(10);
+    lay->setSpacing(12);
     addPageStatus(lay, page);
 
     // 主操作区：界面、启动与精灵显隐
@@ -956,7 +954,7 @@ void SettingsDialog::buildGeneralTab()
         // 强调色主题：与其他下拉框同列对齐，选中后全局即时生效
         m_accentCombo = new QComboBox(grid);
         const std::pair<const char*, const char*> accents[] = {
-            {"teal", "蓝青（默认）"}, {"indigo", "靛蓝"}, {"violet", "紫罗兰"},
+            {"teal", "蓝色（默认）"}, {"indigo", "靛蓝"}, {"violet", "紫罗兰"},
             {"green", "松绿"}, {"graphite", "石墨"},
         };
         for (const auto& [key, label] : accents)
@@ -968,7 +966,7 @@ void SettingsDialog::buildGeneralTab()
 
         body->addSpacing(4);
         m_desktopSprite = new QCheckBox(
-            QStringLiteral("显示桌面精灵（屏幕右下角悬浮小助手，点击小窗直接 OCR / 翻译）"), page);
+            QStringLiteral("显示桌面精灵（右下角悬浮小助手）"), page);
         m_desktopSprite->setChecked(m_settings->desktopSprite);
         m_desktopSprite->setToolTip(QStringLiteral(
             "桌面精灵常驻屏幕右下角，可拖动；左键单击打开小窗，右键可隐藏或退出。\n"
@@ -980,7 +978,8 @@ void SettingsDialog::buildGeneralTab()
 
         // 截图时隐藏自有窗口
         m_hideOnCapture = new QCheckBox(
-            QStringLiteral("截图时自动隐藏桌面精灵与贴图（截完恢复）"), page);
+            QStringLiteral("截图时自动隐藏桌面精灵与贴图"), page);
+        m_hideOnCapture->setToolTip(QStringLiteral("框选截图期间隐藏精灵与贴图，截完自动恢复"));
         m_hideOnCapture->setChecked(m_settings->hideWindowsOnCapture);
         body->addWidget(m_hideOnCapture);
     }
@@ -988,7 +987,7 @@ void SettingsDialog::buildGeneralTab()
     // 主操作区：配置备份
     {
         QVBoxLayout* body = addSection(lay, page, QStringLiteral("配置备份"));
-        m_autoBackup = new QCheckBox(QStringLiteral("退出时自动备份配置（backups/ 目录，保留最近 10 份）"), page);
+        m_autoBackup = new QCheckBox(QStringLiteral("退出时自动备份配置（保留最近 10 份）"), page);
         m_autoBackup->setToolTip(QStringLiteral("备份含 AI 模型 API 密钥（明文），请勿分享 backups/ 里的文件"));
         m_autoBackup->setChecked(m_settings->autoBackupConfig);
         body->addWidget(m_autoBackup);
@@ -1046,7 +1045,7 @@ void SettingsDialog::buildGeneralTab()
         QVBoxLayout* sb = statusCard->body();
         const QString version = QCoreApplication::applicationVersion();
         addStatusRow(sb, page, QStringLiteral("版本"),
-                     version.isEmpty() ? QStringLiteral("0.3.0") : version);
+                     version.isEmpty() ? QStringLiteral("1.0.0") : version);
         m_statusOcr = addStatusRow(sb, page, QStringLiteral("OCR 模型"),
                      m_settings->ocrModel == QLatin1String("tiny") ? QStringLiteral("Tiny（最快）")
                      : m_settings->ocrModel == QLatin1String("medium") ? QStringLiteral("Medium（精度优先）")
@@ -1081,7 +1080,7 @@ void SettingsDialog::buildHotkeyTab()
     auto* page = new QWidget(this);
     auto* lay = new QVBoxLayout(page);
     lay->setContentsMargins(2, 2, 6, 2);
-    lay->setSpacing(10);
+    lay->setSpacing(12);
     addPageStatus(lay, page);
 
     QVBoxLayout* body = addSection(lay, page, QStringLiteral("全局热键"));
@@ -1137,7 +1136,7 @@ void SettingsDialog::buildHotkeyTab()
 
     {
         // 辅助说明：折叠收起，主区只留热键录制与恢复默认
-        auto* tipCard = new CollapsibleCard(page, QStringLiteral("录制说明"), false,
+        auto* tipCard = new CollapsibleCard(page, QStringLiteral("录制说明"), true,
                                             QStringLiteral("按键规则 · 冲突处理"));
         QVBoxLayout* tipBody = tipCard->body();
         QLabel* tip = UiStyle::hint(QStringLiteral(
@@ -1160,7 +1159,7 @@ void SettingsDialog::buildOcrTab()
     auto* page = new QWidget(this);
     auto* lay = new QVBoxLayout(page);
     lay->setContentsMargins(2, 2, 6, 2);
-    lay->setSpacing(10);
+    lay->setSpacing(12);
     addPageStatus(lay, page);
 
     {
@@ -1177,13 +1176,55 @@ void SettingsDialog::buildOcrTab()
         form->addRow(QStringLiteral("模型等级"), m_ocrModel,
                      QStringLiteral("修改后自动保存并立即生效，下一次 OCR 自动重新加载，无需重启"));
         body->addWidget(form);
-        connect(m_ocrModel, &QComboBox::currentIndexChanged, this,
-                [this] { scheduleSave(); });
     }
 
     {
-        // 辅助说明：三档差异折叠收起
-        auto* tipCard = new CollapsibleCard(page, QStringLiteral("三档怎么选"), false,
+        // 当前状态：真实探测三档模型目录是否就绪，切换等级即时更新当前行
+        QVBoxLayout* body = addSection(lay, page, QStringLiteral("当前状态"));
+        QLabel* current = addStatusRow(
+            body, page, QStringLiteral("当前模型"),
+            QStringLiteral("PP-OCRv6 %1 · 本地离线，中英文共用")
+                .arg(ocrTierName(m_settings->ocrModel)));
+        for (const QString& tier : {QStringLiteral("tiny"), QStringLiteral("small"),
+                                    QStringLiteral("medium")}) {
+            const QString dir = ocrModelDir(tier);
+            addStatusRow(body, page, ocrTierName(tier),
+                         dir.isEmpty()
+                             ? QStringLiteral("未找到模型目录 models/ppocrv6-%1，选此档将无法识别")
+                                   .arg(tier)
+                             : QStringLiteral("已就绪 · %1")
+                                   .arg(QDir::toNativeSeparators(dir)));
+        }
+        connect(m_ocrModel, &QComboBox::currentIndexChanged, this,
+                [this, current] {
+                    current->setText(QStringLiteral("PP-OCRv6 %1 · 本地离线，中英文共用"
+                                                    "（下一次识别自动加载）")
+                                         .arg(ocrTierName(
+                                             m_ocrModel->currentData().toString())));
+                    scheduleSave();
+                });
+        auto* btnRow = new QHBoxLayout;
+        btnRow->setSpacing(8);
+        auto* openModels = new QPushButton(UiStyle::lineIcon(QStringLiteral("folder")),
+                                           QStringLiteral("打开模型目录"), page);
+        connect(openModels, &QPushButton::clicked, this, [] {
+            const QString appDir = QCoreApplication::applicationDirPath();
+            const QString dir = QFileInfo(appDir + QStringLiteral("/models")).isDir()
+                                    ? appDir + QStringLiteral("/models")
+                                    : appDir;
+            QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
+        });
+        auto* gotoHotkey = UiStyle::ghostButton(QStringLiteral("去设置 OCR 快捷键"), page);
+        connect(gotoHotkey, &QPushButton::clicked, this, [this] { showPage(1); });
+        btnRow->addWidget(openModels);
+        btnRow->addWidget(gotoHotkey);
+        btnRow->addStretch(1);
+        body->addLayout(btnRow);
+    }
+
+    {
+        // 三档差异与使用入口：展开填实页面，不再留大片空白
+        auto* tipCard = new CollapsibleCard(page, QStringLiteral("三档怎么选"), true,
                                             QStringLiteral("Tiny 7MB · Small 32MB · Medium 140MB"));
         QVBoxLayout* tipBody = tipCard->body();
         addStatusRow(tipBody, page, QStringLiteral("Tiny"),
@@ -1192,15 +1233,21 @@ void SettingsDialog::buildOcrTab()
                      QStringLiteral("约 32 MB · 默认档，速度与准确率均衡，适合日常提取"));
         addStatusRow(tipBody, page, QStringLiteral("Medium"),
                      QStringLiteral("约 140 MB · 精度优先，复杂排版/小字/低清图更准，识别更慢"));
+        addStatusRow(tipBody, page, QStringLiteral("使用入口"),
+                     QStringLiteral("截图工具栏 OCR · 剪贴板 OCR 热键 %1 · 精灵小窗 OCR；"
+                                    "结果可复制、导出，也可一键送翻译")
+                         .arg(m_settings->hotkeyOcrClipboard.isEmpty()
+                                  ? QStringLiteral("（未设置）")
+                                  : m_settings->hotkeyOcrClipboard));
         QLabel* tip = UiStyle::hint(QStringLiteral(
             "三档模型均随程序放在 models/ppocrv6-tiny、ppocrv6-small、ppocrv6-medium，离线可用；"
-            "中英文共用同一模型。"), page);
+            "识别在本机完成，图片不上传。"), page);
         tip->setWordWrap(true);
         tipBody->addWidget(tip);
         lay->addWidget(tipCard);
     }
     lay->addStretch(1);
-    addPage(page, QStringLiteral("OCR"), QStringLiteral("scan"));
+    addPage(page, QStringLiteral("OCR 识别"), QStringLiteral("scan"));
 }
 
 // ---------------------------------------------------------------- 翻译
@@ -1209,7 +1256,7 @@ void SettingsDialog::buildTranslateTab()
     auto* page = new QWidget(this);
     auto* lay = new QVBoxLayout(page);
     lay->setContentsMargins(2, 2, 6, 2);
-    lay->setSpacing(10);
+    lay->setSpacing(12);
     addPageStatus(lay, page);
 
     // 旧 DeepL/百度引擎迁移提示
@@ -1219,8 +1266,8 @@ void SettingsDialog::buildTranslateTab()
             page);
         banner->setWordWrap(true);
         banner->setStyleSheet(QStringLiteral(
-            "background:#FFF4E0; border:1px solid #E8C98A; border-radius:10px;"
-            "color:#7A5510; font-size:12px; padding:8px 12px;"));
+            "background:#FBF3E2; border:1px solid #E5D3A8; border-radius:12px;"
+            "color:#7A5510; font-size:13px; padding:10px 12px;"));
         lay->addWidget(banner);
     }
 
@@ -1287,10 +1334,12 @@ void SettingsDialog::buildTranslateTab()
                      QStringLiteral("OpenAI 兼容可接官方接口与各类兼容服务；Anthropic / Gemini 填对应官方或中转地址"));
 
         m_aiBaseUrl = new QLineEdit(m_settings->aiBaseUrl, form);
+        m_aiBaseUrl->setMinimumHeight(40);
         m_aiBaseUrl->setPlaceholderText(aiDefaultBaseUrl(m_lastAiProtocol));
         form->addRow(QStringLiteral("Base URL"), m_aiBaseUrl);
 
         m_aiApiKey = new QLineEdit(m_settings->aiApiKey, form);
+        m_aiApiKey->setMinimumHeight(40);
         m_aiApiKey->setEchoMode(QLineEdit::Password);
         m_aiApiKey->setPlaceholderText(QStringLiteral("API Key（本地兼容服务可留空）"));
         form->addRow(QStringLiteral("API Key"), m_aiApiKey,
@@ -1364,6 +1413,7 @@ void SettingsDialog::buildTranslateTab()
         auto* localRow = new QHBoxLayout;
         localRow->setSpacing(8);
         m_localModel = new QLineEdit(m_settings->localModelPath, localCard);
+        m_localModel->setMinimumHeight(40);
         m_localModel->setPlaceholderText(QStringLiteral("models/Hy-MT3-1.8B-Q4_K_M.gguf"));
         m_localBrowseBtn = new QPushButton(QStringLiteral("浏览…"), localCard);
         localRow->addWidget(m_localModel, 1);
@@ -1533,7 +1583,7 @@ void SettingsDialog::buildNetworkTab()
     auto* page = new QWidget(this);
     auto* lay = new QVBoxLayout(page);
     lay->setContentsMargins(2, 2, 6, 2);
-    lay->setSpacing(10);
+    lay->setSpacing(12);
     addPageStatus(lay, page);
 
     QVBoxLayout* body = addSection(lay, page, QStringLiteral("代理"));
@@ -1550,6 +1600,7 @@ void SettingsDialog::buildNetworkTab()
                  QStringLiteral("仅在线翻译引擎（AI 模型 / Google / MyMemory）使用代理；本地混元与 OCR 离线不走代理"));
 
     m_proxyHost = new QLineEdit(m_settings->proxyHost, form);
+    m_proxyHost->setMinimumHeight(40);
     m_proxyHost->setPlaceholderText(QStringLiteral("例如 127.0.0.1"));
     form->addRow(QStringLiteral("主机"), m_proxyHost);
     m_proxyPort = new QSpinBox(form);
@@ -1575,8 +1626,8 @@ void SettingsDialog::buildNetworkTab()
             [this] { scheduleSave(); });
 
     {
-        // 辅助信息：当前代理状态与常见配置折叠收起
-        auto* statusCard = new CollapsibleCard(page, QStringLiteral("当前状态与说明"), false,
+        // 当前状态与说明：展开填实页面（真实模式/地址/引擎 + 常用代理一键填入 + 快捷入口）
+        auto* statusCard = new CollapsibleCard(page, QStringLiteral("当前状态与说明"), true,
                                                QStringLiteral("当前模式 · 代理地址"));
         QVBoxLayout* body2 = statusCard->body();
         m_statusProxyMode = addStatusRow(body2, page, QStringLiteral("当前模式"),
@@ -1586,8 +1637,44 @@ void SettingsDialog::buildNetworkTab()
                                                                         : QStringLiteral("不使用代理"));
         m_statusProxyAddr = addStatusRow(body2, page, QStringLiteral("代理地址"),
                      QStringLiteral("%1:%2").arg(m_settings->proxyHost).arg(m_settings->proxyPort));
+        m_statusNetEngine = addStatusRow(body2, page, QStringLiteral("当前翻译引擎"),
+                     engineDisplayName(m_settings->translator, m_settings->aiModel));
+        addStatusRow(body2, page, QStringLiteral("生效范围"),
+                     QStringLiteral("在线翻译（AI 模型 / Google / MyMemory）与云同步 WebDAV；"
+                                    "本地混元与 OCR 离线不走代理"));
+        auto* presetRow = new QHBoxLayout;
+        presetRow->setSpacing(8);
+        auto* clashBtn = new QPushButton(QStringLiteral("填入 Clash 常用值"), page);
+        clashBtn->setToolTip(QStringLiteral("HTTP 代理 127.0.0.1:7890"));
+        auto* v2rayBtn = new QPushButton(QStringLiteral("填入 v2ray/xray 常用值"), page);
+        v2rayBtn->setToolTip(QStringLiteral("SOCKS5 代理 127.0.0.1:10808"));
+        auto applyPreset = [this, applyEnabled](const QString& mode, int port) {
+            if (int i = m_proxyMode->findData(mode); i >= 0)
+                m_proxyMode->setCurrentIndex(i); // 触发启用态与自动保存
+            m_proxyHost->setText(QStringLiteral("127.0.0.1"));
+            m_proxyPort->setValue(port);
+            applyEnabled();
+            scheduleSave();
+        };
+        connect(clashBtn, &QPushButton::clicked, this,
+                [applyPreset] { applyPreset(QStringLiteral("http"), 7890); });
+        connect(v2rayBtn, &QPushButton::clicked, this,
+                [applyPreset] { applyPreset(QStringLiteral("socks5"), 10808); });
+        presetRow->addWidget(clashBtn);
+        presetRow->addWidget(v2rayBtn);
+        presetRow->addStretch(1);
+        body2->addLayout(presetRow);
+        auto* gotoRow = new QHBoxLayout;
+        gotoRow->setSpacing(8);
+        auto* gotoTranslate = UiStyle::ghostButton(QStringLiteral("去翻译页设置引擎"), page);
+        connect(gotoTranslate, &QPushButton::clicked, this, [this] { showPage(3); });
+        auto* gotoCloud = UiStyle::ghostButton(QStringLiteral("去云同步页"), page);
+        connect(gotoCloud, &QPushButton::clicked, this, [this] { showPage(6); });
+        gotoRow->addWidget(gotoTranslate);
+        gotoRow->addWidget(gotoCloud);
+        gotoRow->addStretch(1);
+        body2->addLayout(gotoRow);
         QLabel* tip = UiStyle::hint(QStringLiteral(
-            "本地 v2ray/xray 一般为 SOCKS5 127.0.0.1:10808；Clash 常见 HTTP 7890。\n"
             "配置代理后可将翻译引擎切换为 Google 免费接口；本地混元 Hy-MT3 与 OCR 均为离线，不走代理，"
             "密钥只发往对应引擎的官方接口。"), page);
         tip->setWordWrap(true);
@@ -1604,7 +1691,7 @@ void SettingsDialog::buildSaveTab()
     auto* page = new QWidget(this);
     auto* lay = new QVBoxLayout(page);
     lay->setContentsMargins(2, 2, 6, 2);
-    lay->setSpacing(10);
+    lay->setSpacing(12);
     addPageStatus(lay, page);
 
     // ---- 截图方式：延时 / 静默 ----
@@ -1627,7 +1714,7 @@ void SettingsDialog::buildSaveTab()
         body->addWidget(form);
 
         m_silentCapture = new QCheckBox(
-            QStringLiteral("静默截图（触发即全屏截图存文件，不打开框选界面）"), page);
+            QStringLiteral("静默截图（触发即全屏存文件）"), page);
         m_silentCapture->setChecked(m_settings->silentCapture);
         m_silentCapture->setToolTip(QStringLiteral(
             "开启后截图热键 / 托盘截图直接截取鼠标所在屏幕全屏并保存，"
@@ -1638,6 +1725,7 @@ void SettingsDialog::buildSaveTab()
         auto* silentRow = new QHBoxLayout;
         silentRow->setSpacing(8);
         m_silentDir = new QLineEdit(m_settings->silentCaptureDir, page);
+        m_silentDir->setMinimumHeight(40);
         m_silentDir->setPlaceholderText(QStringLiteral("留空跟随下方保存目录"));
         m_silentBrowseBtn = new QPushButton(QStringLiteral("浏览…"), page);
         silentRow->addWidget(m_silentDir, 1);
@@ -1727,6 +1815,7 @@ void SettingsDialog::buildSaveTab()
     auto* dirRow = new QHBoxLayout;
     dirRow->setSpacing(8);
     m_saveDir = new QLineEdit(m_settings->saveDir, page);
+    m_saveDir->setMinimumHeight(40);
     m_saveDir->setPlaceholderText(QStringLiteral("留空使用 图片/SnapTrans"));
     auto* browse = new QPushButton(QStringLiteral("浏览…"), page);
     dirRow->addWidget(m_saveDir, 1);
@@ -1776,7 +1865,7 @@ void SettingsDialog::buildCloudTab()
     auto* page = new QWidget(this);
     auto* lay = new QVBoxLayout(page);
     lay->setContentsMargins(2, 2, 6, 2);
-    lay->setSpacing(10);
+    lay->setSpacing(12);
     addPageStatus(lay, page);
 
     m_cloudCard = new CloudSyncCard(page);
@@ -1908,6 +1997,9 @@ void SettingsDialog::refreshStatusCards()
         m_statusProxyAddr->setText(QStringLiteral("%1:%2")
                                        .arg(m_settings->proxyHost)
                                        .arg(m_settings->proxyPort));
+    if (m_statusNetEngine)
+        m_statusNetEngine->setText(
+            engineDisplayName(m_settings->translator, m_settings->aiModel));
     if (m_statusSaveDir)
         m_statusSaveDir->setText(QDir::toNativeSeparators(m_settings->resolvedSaveDir()));
     if (m_statusCapture) {

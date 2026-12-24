@@ -17,12 +17,12 @@
 #include <QScreen>
 
 namespace {
-// 与 CaptureOverlay 深色工具栏一致的配色
-const QColor kBarBg(32, 36, 46);        // #20242E
-const QColor kBarBorder(57, 64, 79);    // #39404F
-const QColor kInk(232, 237, 244);       // #E8EDF4
-const QColor kMuted(160, 170, 188);
-const QColor kAccent(69, 200, 232);     // 蓝青点缀
+// B 浅色现代扁平：白卡发丝线、墨字、蓝点缀（与截图工具栏一致）
+const QColor kBarBg(255, 255, 255);     // #FFFFFF
+const QColor kBarBorder(0xE6, 0xE9, 0xEF);
+const QColor kInk(0x2A, 0x2F, 0x36);
+const QColor kMuted(0x8A, 0x91, 0x9C);
+const QColor kAccent(0x2F, 0x7C, 0xF6); // B 蓝
 constexpr int kMaxHistory = 12;
 
 QString hexOf(const QColor& c)
@@ -225,7 +225,7 @@ void ColorPickerOverlay::paintEvent(QPaintEvent*)
     const qreal sy = static_cast<qreal>(height()) / m_shot.height();
     const QPointF cursorLocal((m_cursorPhys.x() + 0.5) * sx, (m_cursorPhys.y() + 0.5) * sy);
 
-    // ---- 放大镜 + 读数面板（一个深色卡片，避开光标、钳制屏内）----
+    // ---- 放大镜 + 读数面板（B 白卡，避开光标、钳制屏内）----
     const int gridSide = (kGridHalf * 2 + 1) * kCell;
     const int pad = 10;
     const int infoH = 58;
@@ -247,9 +247,15 @@ void ColorPickerOverlay::paintEvent(QPaintEvent*)
     const QRect card(cardPos, cardSize);
     m_cardRect = card;
 
+    // 自绘大阴影（多层偏移圆角矩形近似柔和投影，卡片无窗口留白可用 effect）
+    p.setPen(Qt::NoPen);
+    for (int i = 6; i >= 1; --i) {
+        p.setBrush(QColor(15, 35, 70, 7));
+        p.drawRoundedRect(QRectF(card).adjusted(-i, -i + 4, i, i + 4), 14 + i, 14 + i);
+    }
     p.setPen(QPen(kBarBorder, 1));
-    p.setBrush(QColor(kBarBg.red(), kBarBg.green(), kBarBg.blue(), 242));
-    p.drawRoundedRect(card, 12, 12);
+    p.setBrush(QColor(kBarBg.red(), kBarBg.green(), kBarBg.blue(), 248));
+    p.drawRoundedRect(card, 14, 14);
 
     // 像素网格：逐格填色（最近邻），越界格填棋盘灰
     const QRect grid(card.x() + (card.width() - gridSide) / 2, card.y() + pad, gridSide, gridSide);
@@ -260,7 +266,7 @@ void ColorPickerOverlay::paintEvent(QPaintEvent*)
                              grid.y() + (gy + kGridHalf) * kCell, kCell, kCell);
             p.fillRect(cell, m_shot.rect().contains(src)
                                  ? m_shot.pixelColor(src)
-                                 : QColor(70, 76, 90));
+                                 : QColor(0xEE, 0xF1, 0xF5)); // 屏外格浅灰
         }
     }
     // 网格线

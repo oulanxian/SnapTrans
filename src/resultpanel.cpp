@@ -221,8 +221,8 @@ OcrResultPanel::OcrResultPanel(const QImage& image, const QPoint& atGlobal, QWid
     setProperty("appWindow", true);
     setWindowIcon(UiStyle::appIcon());
     setWindowTitle(QStringLiteral("SnapTrans · OCR 文字提取"));
-    resize(616, 556);
-    setMinimumSize(496, 396);
+    resize(680, 640); // 输出框加大：窗口同步放大不挤压按钮/状态行
+    setMinimumSize(540, 460);
 
     // ---------------- 统一无边框外壳：标题 / 模型说明 / 徽标进标题栏 ----------------
     auto* shell = new UiStyle::WindowShell(
@@ -236,13 +236,13 @@ OcrResultPanel::OcrResultPanel(const QImage& image, const QPoint& atGlobal, QWid
     content->setObjectName(QStringLiteral("windowContent"));
     shell->body()->addWidget(content);
     auto* root = new QVBoxLayout(content);
-    root->setContentsMargins(18, 8, 18, 14);
-    root->setSpacing(10);
+    root->setContentsMargins(16, 8, 16, 16);
+    root->setSpacing(12);
 
     // ---------------- 文字区 ----------------
     auto* card = UiStyle::card(content);
     auto* cl = new QVBoxLayout(card);
-    cl->setContentsMargins(12, 10, 12, 12);
+    cl->setContentsMargins(16, 12, 16, 16);
     cl->setSpacing(8);
     auto* ch = new QHBoxLayout;
     ch->setSpacing(8);
@@ -265,14 +265,22 @@ OcrResultPanel::OcrResultPanel(const QImage& image, const QPoint& atGlobal, QWid
     auto* btnRow = new QHBoxLayout;
     btnRow->setSpacing(8);
     m_copyBtn = UiStyle::primaryButton(QStringLiteral("复制文字"), content);
+    m_copyBtn->setIcon(UiStyle::lineIcon(QStringLiteral("copy"), Qt::white, 20));
+    m_copyBtn->setIconSize(QSize(16, 16));
+    m_copyBtn->setMinimumHeight(40);
     m_copyBtn->setToolTip(QStringLiteral("把识别结果复制到剪贴板"));
     m_copyBtn->setEnabled(false);
     m_exportBtn = new QPushButton(QStringLiteral("导出…"), content);
+    m_exportBtn->setIcon(UiStyle::lineIcon(QStringLiteral("download"),
+                                           QColor(0x3D, 0x44, 0x52), 20));
+    m_exportBtn->setIconSize(QSize(16, 16));
+    m_exportBtn->setMinimumHeight(40);
     m_exportBtn->setToolTip(QStringLiteral(
         "导出 TXT / Markdown 版式 / 带坐标文本 / 表格 Markdown / 表格 CSV"
         "（Ctrl+S 直接导出 TXT）"));
     // 按钮恒可用：无数据时菜单内逐项禁用并说明原因
     auto* closeBtn = UiStyle::ghostButton(QStringLiteral("关闭"), content);
+    closeBtn->setMinimumHeight(40);
     btnRow->addWidget(m_copyBtn);
     btnRow->addWidget(m_exportBtn);
     btnRow->addStretch(1);
@@ -329,7 +337,7 @@ void OcrResultPanel::startOcr()
             return;
         }
         m_text->setPlainText(r.joined());
-        UiStyle::fadeInWidget(m_text, 190); // 识别结果出现轻淡入
+        UiStyle::fadeInWidget(m_text, 180); // 识别结果出现轻淡入
         const QString tip = OcrEngine::accuracyTip();
         m_status->setToolTip(tip);
         const QString tipLine = tip.isEmpty() ? QString() : QStringLiteral("\n") + tip;
@@ -397,8 +405,8 @@ TranslateResultPanel::TranslateResultPanel(const QImage& image, const AppSetting
     setProperty("appWindow", true);
     setWindowIcon(UiStyle::appIcon());
     setWindowTitle(QStringLiteral("SnapTrans · 截图翻译"));
-    resize(656, 636);
-    setMinimumSize(536, 456);
+    resize(720, 720); // 原文/译文框加大
+    setMinimumSize(580, 520);
 
     // ---------------- 统一无边框外壳：标题 / 说明 / 引擎徽标进标题栏 ----------------
     auto* shell = new UiStyle::WindowShell(
@@ -412,13 +420,13 @@ TranslateResultPanel::TranslateResultPanel(const QImage& image, const AppSetting
     content->setObjectName(QStringLiteral("windowContent"));
     shell->body()->addWidget(content);
     auto* root = new QVBoxLayout(content);
-    root->setContentsMargins(18, 8, 18, 14);
-    root->setSpacing(10);
+    root->setContentsMargins(16, 8, 16, 16);
+    root->setSpacing(12);
 
     // ---------------- 控制条：目标语言 + 重新翻译 ----------------
     auto* ctrlCard = UiStyle::card(content);
     auto* ctrl = new QHBoxLayout(ctrlCard);
-    ctrl->setContentsMargins(12, 8, 12, 8);
+    ctrl->setContentsMargins(16, 8, 16, 8);
     ctrl->setSpacing(8);
     ctrl->addWidget(UiStyle::section(QStringLiteral("目标语言"), ctrlCard));
     m_target = new QComboBox(ctrlCard);
@@ -437,11 +445,11 @@ TranslateResultPanel::TranslateResultPanel(const QImage& image, const AppSetting
     // ---------------- 原文 / 译文 ----------------
     auto* split = new QSplitter(Qt::Vertical, content);
     split->setChildrenCollapsible(false);
-    split->setHandleWidth(10);
+    split->setHandleWidth(12);
 
     auto* srcCard = UiStyle::card(split);
     auto* srcLay = new QVBoxLayout(srcCard);
-    srcLay->setContentsMargins(12, 10, 12, 12);
+    srcLay->setContentsMargins(16, 12, 16, 16);
     srcLay->setSpacing(8);
     auto* srcHead = new QHBoxLayout;
     srcHead->setSpacing(8);
@@ -457,7 +465,7 @@ TranslateResultPanel::TranslateResultPanel(const QImage& image, const AppSetting
 
     auto* dstCard = UiStyle::card(split);
     auto* dstLay = new QVBoxLayout(dstCard);
-    dstLay->setContentsMargins(12, 10, 12, 12);
+    dstLay->setContentsMargins(16, 12, 16, 16);
     dstLay->setSpacing(8);
     auto* dstHead = new QHBoxLayout;
     dstHead->setSpacing(8);
@@ -480,7 +488,7 @@ TranslateResultPanel::TranslateResultPanel(const QImage& image, const AppSetting
     split->addWidget(dstCard);
     split->setStretchFactor(0, 2);
     split->setStretchFactor(1, 3);
-    split->setSizes({190, 260});
+    split->setSizes({240, 320}); // 原文/译文可视行数加大
     root->addWidget(split, 1);
 
     // ---------------- 按钮行 ----------------
@@ -488,12 +496,19 @@ TranslateResultPanel::TranslateResultPanel(const QImage& image, const AppSetting
     btnRow->setSpacing(8);
     m_copyOrigBtn = new QPushButton(QStringLiteral("复制原文"), content);
     m_copyOrigBtn->setEnabled(false);
-    m_copyTransBtn = new QPushButton(QStringLiteral("复制译文"), content);
+    m_copyTransBtn = UiStyle::primaryButton(QStringLiteral("复制译文"), content);
+    m_copyTransBtn->setIcon(UiStyle::lineIcon(QStringLiteral("copy"), Qt::white, 20));
+    m_copyTransBtn->setIconSize(QSize(16, 16));
     m_copyTransBtn->setEnabled(false);
     m_exportBtn = new QPushButton(QStringLiteral("导出原文…"), content);
+    m_exportBtn->setIcon(UiStyle::lineIcon(QStringLiteral("download"),
+                                           QColor(0x3D, 0x44, 0x52), 20));
+    m_exportBtn->setIconSize(QSize(16, 16));
     m_exportBtn->setToolTip(QStringLiteral(
         "把识别原文导出为 TXT / Markdown 版式 / 带坐标文本 / 表格 Markdown / 表格 CSV"));
     auto* closeBtn = UiStyle::ghostButton(QStringLiteral("关闭"), content);
+    for (QPushButton* b : {m_copyOrigBtn, m_copyTransBtn, m_exportBtn, closeBtn})
+        b->setMinimumHeight(40);
     btnRow->addWidget(m_copyOrigBtn);
     btnRow->addWidget(m_copyTransBtn);
     btnRow->addWidget(m_exportBtn);
@@ -577,7 +592,7 @@ TranslateResultPanel::TranslateResultPanel(const QImage& image, const AppSetting
                 const QString fixed = Glossary::fixTranslated(
                     text, m_settings.glossaryEnabled);
                 m_trans->setPlainText(fixed);
-                UiStyle::fadeInWidget(m_trans, 190); // 译文出现轻淡入
+                UiStyle::fadeInWidget(m_trans, 180); // 译文出现轻淡入
                 m_dstCount->setText(QStringLiteral("%1 字").arg(fixed.size()));
                 m_copyTransBtn->setEnabled(!fixed.isEmpty());
                 QString dst = m_requestTarget; // 状态行用请求时目标语言
@@ -632,7 +647,7 @@ void TranslateResultPanel::startOcr()
         m_lines = r.lines; // 版式/表格导出数据源
         m_settingText = true;
         m_orig->setPlainText(r.joined());
-        UiStyle::fadeInWidget(m_orig, 190); // 识别原文出现轻淡入
+        UiStyle::fadeInWidget(m_orig, 180); // 识别原文出现轻淡入
         m_settingText = false;
         const QString tip = OcrEngine::accuracyTip();
         m_status->setToolTip(tip);

@@ -1,7 +1,5 @@
 #include "longcapture.h"
 
-#include "uistyle.h"
-
 #include <QCloseEvent>
 #include <QCoreApplication>
 #include <QCursor>
@@ -375,10 +373,10 @@ protected:
         p.drawRect(QRectF(0, sel.bottom(), rect().width(), rect().height() - sel.bottom()));
         p.drawRect(QRectF(0, sel.top(), sel.left(), sel.height()));
         p.drawRect(QRectF(sel.right(), sel.top(), rect().width() - sel.right(), sel.height()));
-        p.setPen(QPen(QColor(69, 200, 232, 230), 2));
+        p.setPen(QPen(QColor(0x2F, 0x7C, 0xF6, 230), 2)); // B 蓝边框
         p.setBrush(Qt::NoBrush);
         p.drawRect(sel.adjusted(-2, -2, 2, 2));
-        p.setPen(QPen(QColor(69, 200, 232), 3));
+        p.setPen(QPen(QColor(0x2F, 0x7C, 0xF6), 3));
         const qreal arm = 18;
         const QPointF corners[4] = {sel.topLeft(), sel.topRight(),
                                     sel.bottomLeft(), sel.bottomRight()};
@@ -460,24 +458,23 @@ void LongCaptureSession::buildUi()
     setAttribute(Qt::WA_TranslucentBackground);
     setAttribute(Qt::WA_StyledBackground); // QWidget 子类靠它画 QSS 背景/圆角
     setObjectName(QStringLiteral("longCapBar"));
-    // 与 CaptureOverlay 深色工具栏一致；选中态/主按钮取全局强调色系
-    const QColor lcAccent = UiStyle::accentColor();
+    // B 白卡浮窗：发丝线圆角 14、墨字、悬停浅灰、选中浅蓝、完成蓝钮
     setStyleSheet(QStringLiteral(
-        "#longCapBar { background:#20242E; border:1px solid #39404F; border-radius:14px; }"
-        "#longCapBar QLabel { color:#E8EDF4; font-size:12px; background:transparent; }"
-        "#longCapBar QLabel#status { color:#A8B4C4; }"
-        "#longCapBar QToolButton { background:transparent; border:1px solid #454E60;"
-        "  border-radius:9px; color:#E8EDF4; font-size:12px; font-weight:600;"
+        "#longCapBar { background:#FFFFFF; border:1px solid #E6E9EF; border-radius:14px; }"
+        "#longCapBar QLabel { color:#2A2F36; font-size:12px; background:transparent; }"
+        "#longCapBar QLabel#status { color:#8A919C; }"
+        "#longCapBar QToolButton { background:#F1F3F6; border:none;"
+        "  border-radius:9px; color:#2A2F36; font-size:12px; font-weight:600;"
         "  padding:6px 12px; }"
-        "#longCapBar QToolButton:hover { background:#303644; }"
-        "#longCapBar QToolButton:pressed { background:#3B4356; }"
-        "#longCapBar QToolButton:checked { background:%1; border-color:%2; }"
-        "#longCapBar QToolButton:disabled { color:#5C6675; border-color:#333A47; }"
-        "#longCapBar QToolButton#finishBtn { background:%1; border-color:%2; }"
-        "#longCapBar QToolButton#finishBtn:hover { background:%3; }"
-        "#longCapBar QToolButton#cancelBtn:hover { background:#B23A3A; border-color:#C94F4F; }")
-                      .arg(lcAccent.name(), lcAccent.lighter(130).name(),
-                           lcAccent.lighter(112).name()));
+        "#longCapBar QToolButton:hover { background:#E8ECF1; }"
+        "#longCapBar QToolButton:pressed { background:#DEE4EC; }"
+        "#longCapBar QToolButton:checked { background:#EAF2FE; color:#2F7CF6; }"
+        "#longCapBar QToolButton:checked:hover { background:#DCEBFD; }"
+        "#longCapBar QToolButton:disabled { background:#F4F6F9; color:#B9C0CA; }"
+        "#longCapBar QToolButton#finishBtn { background:#2F7CF6; color:#FFFFFF; }"
+        "#longCapBar QToolButton#finishBtn:hover { background:#4A8DF7; }"
+        "#longCapBar QToolButton#finishBtn:pressed { background:#1F6BE0; }"
+        "#longCapBar QToolButton#cancelBtn:hover { background:#FDECEC; color:#D64545; }"));
 
     auto* row = new QHBoxLayout(this);
     row->setContentsMargins(10, 10, 10, 10);
@@ -487,7 +484,7 @@ void LongCaptureSession::buildUi()
     m_preview->setFixedSize(64, 128);
     m_preview->setAlignment(Qt::AlignCenter);
     m_preview->setStyleSheet(QStringLiteral(
-        "background:#171A21; border:1px solid #39404F; border-radius:8px; color:#5C6675;"));
+        "background:#F4F6F9; border:1px solid #E6E9EF; border-radius:10px; color:#8A919C;"));
     m_preview->setText(QStringLiteral("预览"));
     row->addWidget(m_preview);
 
@@ -800,8 +797,8 @@ void LongCaptureSession::paintEvent(QPaintEvent*)
 {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
-    p.setPen(QPen(QColor(0x39, 0x40, 0x4F), 1));
-    p.setBrush(QColor(0x20, 0x24, 0x2E));
+    p.setPen(QPen(QColor(0xE6, 0xE9, 0xEF), 1)); // B 白卡发丝线
+    p.setBrush(QColor(255, 255, 255));
     p.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 14, 14);
 }
 
