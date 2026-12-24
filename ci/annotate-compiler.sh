@@ -9,3 +9,4 @@ if [ $code -ne 0 ]; then
 fi
 printf '%s\n' "$out"
 exit $code
+
