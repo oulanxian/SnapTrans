@@ -1161,6 +1161,20 @@ int main(int argc, char* argv[])
     }
     if (mode == QLatin1String("dark"))
         img.invertPixels(); // 黑底白字
+    {
+        // Diagnostic: distinguish blank rendering (font issue) from an
+        // OCR backend that detects nothing on this platform.
+        long long ink = 0;
+        for (int y = 0; y < img.height(); ++y) {
+            const QRgb* row = reinterpret_cast<const QRgb*>(img.constScanLine(y));
+            for (int x = 0; x < img.width(); ++x)
+                if (qGray(row[x]) < 128)
+                    ++ink;
+        }
+        std::printf("::notice title=selftest render::ink=%lld font=%s\n", ink,
+                    QFont().family().toStdString().c_str());
+        std::fflush(stdout);
+    }
 
     const OcrResult r = OcrEngine::recognize(img);
     std::printf("OCR ok=%d lang=%s error=%s\n", r.ok,
