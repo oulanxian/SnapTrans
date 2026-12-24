@@ -9,6 +9,8 @@ if(APPLE AND DEFINED ENV{GITHUB_ACTIONS})
     # Surface macOS compiler errors as CI annotations (logs need auth).
     set(CMAKE_C_COMPILER_LAUNCHER /bin/sh ${CMAKE_CURRENT_SOURCE_DIR}/ci/annotate-compiler.sh)
     set(CMAKE_CXX_COMPILER_LAUNCHER /bin/sh ${CMAKE_CURRENT_SOURCE_DIR}/ci/annotate-compiler.sh)
+    set(CMAKE_C_LINKER_LAUNCHER /bin/sh ${CMAKE_CURRENT_SOURCE_DIR}/ci/annotate-compiler.sh)
+    set(CMAKE_CXX_LINKER_LAUNCHER /bin/sh ${CMAKE_CURRENT_SOURCE_DIR}/ci/annotate-compiler.sh)
 endif()
 
 # 本地下限 6.4（便于 Linux/macOS 开发验证）；CI 使用 Qt 6.8.3。
