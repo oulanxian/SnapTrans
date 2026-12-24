@@ -1147,16 +1147,23 @@ int main(int argc, char* argv[])
     if (g_failures > 0)
         return 6;
 
-    QImage img(1000, 200, QImage::Format_ARGB32);
+    // Two short lines on a roomy canvas: a single 39-char line at 44px
+    // overflowed/clipped under some Windows font fallbacks (ink coverage
+    // was ~1/3 of Linux and the detector found no text), which made the
+    // selftest depend on the platform's default font metrics.
+    QImage img(1200, 360, QImage::Format_ARGB32);
     img.fill(Qt::white);
     {
         QPainter pt(&img);
-        QFont f;
-        f.setPixelSize(44);
+        QFont f(QStringLiteral("Arial"));
+        f.setPixelSize(64);
         f.setBold(true);
         pt.setFont(f);
         pt.setPen(Qt::black);
-        pt.drawText(img.rect(), Qt::AlignCenter, "Hello world! This is SnapTrans selftest.");
+        pt.drawText(QRect(0, 40, img.width(), 120), Qt::AlignCenter,
+                    "Hello world!");
+        pt.drawText(QRect(0, 190, img.width(), 120), Qt::AlignCenter,
+                    "This is SnapTrans selftest.");
         pt.end();
     }
     if (mode == QLatin1String("dark"))
@@ -1165,13 +1172,18 @@ int main(int argc, char* argv[])
         // Diagnostic: distinguish blank rendering (font issue) from an
         // OCR backend that detects nothing on this platform.
         long long ink = 0;
+        int minX = img.width(), minY = img.height(), maxX = -1, maxY = -1;
         for (int y = 0; y < img.height(); ++y) {
             const QRgb* row = reinterpret_cast<const QRgb*>(img.constScanLine(y));
             for (int x = 0; x < img.width(); ++x)
-                if (qGray(row[x]) < 128)
+                if (qGray(row[x]) < 128) {
                     ++ink;
+                    minX = qMin(minX, x); maxX = qMax(maxX, x);
+                    minY = qMin(minY, y); maxY = qMax(maxY, y);
+                }
         }
-        std::printf("::notice title=selftest render::ink=%lld font=%s\n", ink,
+        std::printf("::notice title=selftest render::ink=%lld bbox=%d,%d-%d,%d font=%s\n",
+                    ink, minX, minY, maxX, maxY,
                     QFont().family().toStdString().c_str());
         std::fflush(stdout);
     }
