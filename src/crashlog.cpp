@@ -168,7 +168,7 @@ void install()
     for (int s : sigs) {
         struct sigaction sa{};
         sa.sa_handler = &crashSignal;
-        ::sigemptyset(&sa.sa_mask);
+        sigemptyset(&sa.sa_mask); // macOS: macro, no ::
         ::sigaction(s, &sa, nullptr);
     }
 }
