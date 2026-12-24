@@ -7,6 +7,7 @@
 #include "translator.h"
 #include "uistyle.h"
 
+#include <QAbstractAnimation>
 #include <QClipboard>
 #include <QComboBox>
 #include <QConicalGradient>
@@ -14,11 +15,13 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
+#include <QEasingCurve>
 #include <QEnterEvent>
 #include <QFont>
 #include <QFrame>
 #include <QFutureWatcher>
 #include <QGraphicsDropShadowEffect>
+#include <QGraphicsOpacityEffect>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QHideEvent>
@@ -32,6 +35,8 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPlainTextEdit>
+#include <QPointer>
+#include <QPropertyAnimation>
 #include <QPushButton>
 #include <QRadialGradient>
 #include <QScreen>
@@ -43,6 +48,7 @@
 #include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <QVariantAnimation>
 #include <QtConcurrent>
 
 #include <cmath>
@@ -487,6 +493,86 @@ private:
     int m_hover = -1;
 };
 
+// 分段切换轨道：保留 QFrame#segTrack 的浅底槽，自绘选中白胶囊并在两项间滑动
+class SegmentedTrack : public QFrame
+{
+public:
+    explicit SegmentedTrack(QWidget* parent = nullptr)
+        : QFrame(parent)
+    {
+        setObjectName(QStringLiteral("segTrack"));
+        m_anim = new QVariantAnimation(this);
+        m_anim->setDuration(190);
+        m_anim->setEasingCurve(QEasingCurve::OutCubic);
+        connect(m_anim, &QVariantAnimation::valueChanged, this, [this](const QVariant& v) {
+            m_pos = v.toReal();
+            update();
+        });
+    }
+
+    void setIndex(int index, bool animate = true)
+    {
+        const qreal target = index == 0 ? 0.0 : 1.0;
+        m_anim->stop();
+        if (!animate || qFuzzyCompare(m_pos + 1.0, target + 1.0)) {
+            m_pos = target;
+            update();
+            return;
+        }
+        m_anim->setStartValue(m_pos);
+        m_anim->setEndValue(target);
+        m_anim->start();
+    }
+
+protected:
+    void paintEvent(QPaintEvent* e) override
+    {
+        QFrame::paintEvent(e); // 槽底由 QSS background/border 绘制
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        const QRectF track = QRectF(rect()).adjusted(3, 3, -3, -3);
+        const qreal half = track.width() / 2.0;
+        const QRectF pill(track.left() + m_pos * half, track.top(), half, track.height());
+        // 极淡的下沉阴影让胶囊浮起来
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(24, 70, 96, 20));
+        p.drawRoundedRect(pill.translated(0, 1.5), 9, 9);
+        // 白色胶囊 + 强调色描边
+        QColor border = UiStyle::accentColor();
+        border.setAlphaF(0.45);
+        p.setPen(QPen(border, 1.0));
+        p.setBrush(QColor(255, 255, 255, 248));
+        p.drawRoundedRect(pill.adjusted(0.5, 0.5, -0.5, -0.5), 8.5, 8.5);
+    }
+
+private:
+    QVariantAnimation* m_anim = nullptr;
+    qreal m_pos = 0.0;
+};
+
+// 结果出现/切页时的轻淡入（不改变布局尺寸），动画结束后摘掉效果避免拖慢重绘
+void fadeInWidget(QWidget* w, int duration = 170)
+{
+    if (!w || !w->isVisible())
+        return;
+    auto* eff = new QGraphicsOpacityEffect(w);
+    eff->setOpacity(0.0);
+    w->setGraphicsEffect(eff);
+    auto* anim = new QPropertyAnimation(eff, "opacity", w);
+    anim->setDuration(duration);
+    anim->setStartValue(0.0);
+    anim->setEndValue(1.0);
+    anim->setEasingCurve(QEasingCurve::OutCubic);
+    QPointer<QGraphicsOpacityEffect> guard(eff);
+    QObject::connect(anim, &QPropertyAnimation::finished, w, [w, guard] {
+        QTimer::singleShot(0, w, [w, guard] {
+            if (guard && w->graphicsEffect() == guard)
+                w->setGraphicsEffect(nullptr);
+        });
+    });
+    anim->start(QAbstractAnimation::DeleteWhenStopped);
+}
+
 } // namespace
 
 DesktopSprite::DesktopSprite(const AppSettings* settings, QWidget* parent)
@@ -643,12 +729,12 @@ void DesktopSprite::buildPanel()
     head->addWidget(collapseBtn, 0, Qt::AlignVCenter);
     lay->addLayout(head);
 
-    // ---------------- 模式切换（分段轨道：浅底槽 + 选中白胶囊） ----------------
-    auto* segTrack = new QFrame(card);
-    segTrack->setObjectName(QStringLiteral("segTrack"));
+    // ---------------- 模式切换（自绘分段轨道：白胶囊随选中项滑动） ----------------
+    auto* segTrack = new SegmentedTrack(card);
+    m_segTrack = segTrack;
     auto* segRow = new QHBoxLayout(segTrack);
     segRow->setContentsMargins(3, 3, 3, 3);
-    segRow->setSpacing(4);
+    segRow->setSpacing(0);
     m_ocrTabBtn = new QPushButton(QStringLiteral("OCR 文字提取"), segTrack);
     withIcon(m_ocrTabBtn, IconKind::Scan);
     m_ocrTabBtn->setProperty("segment", true);
@@ -671,13 +757,24 @@ void DesktopSprite::buildPanel()
     m_stack->addWidget(buildTranslatePage());
     lay->addWidget(m_stack, 1);
 
-    // ---------------- 状态行 ----------------
-    m_status = new QLabel(card);
+    // ---------------- 状态条：色点 + 说明，错误时变红 ----------------
+    auto* statusBar = new QFrame(card);
+    statusBar->setObjectName(QStringLiteral("spriteStatus"));
+    auto* statusLay = new QHBoxLayout(statusBar);
+    statusLay->setContentsMargins(10, 4, 10, 4);
+    statusLay->setSpacing(6);
+    m_statusDot = new QLabel(QStringLiteral("●"), statusBar);
+    m_statusDot->setObjectName(QStringLiteral("spriteStatusDot"));
+    m_statusDot->setProperty("error", false);
+    m_statusDot->setAlignment(Qt::AlignTop | Qt::AlignHCenter);
+    statusLay->addWidget(m_statusDot, 0, Qt::AlignTop);
+    m_status = new QLabel(statusBar);
     m_status->setWordWrap(true);
     m_status->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    m_status->setMinimumHeight(26);
-    m_status->setAlignment(Qt::AlignLeft | Qt::AlignTop);
-    lay->addWidget(m_status);
+    m_status->setMinimumHeight(20);
+    m_status->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    statusLay->addWidget(m_status, 1);
+    lay->addWidget(statusBar);
     UiStyle::setStatus(m_status, QStringLiteral("点击精灵可收起小窗；拖动精灵可移动位置"));
 
     // ---------------- 信号 ----------------
@@ -711,6 +808,7 @@ QWidget* DesktopSprite::buildOcrPage()
     lay->setContentsMargins(0, 2, 0, 0);
     lay->setSpacing(7);
 
+    // ---- ① 操作：识别剪贴板 / 截图 OCR + 当前模型徽标 ----
     auto* actions = new QHBoxLayout;
     actions->setSpacing(7);
     m_ocrPasteBtn = UiStyle::primaryButton(QStringLiteral("识别剪贴板"), page);
@@ -727,38 +825,50 @@ QWidget* DesktopSprite::buildOcrPage()
     actions->addWidget(m_modelBadge, 0, Qt::AlignVCenter);
     lay->addLayout(actions);
 
+    // ---- ② 结果卡：识别文字 + 字数统计 + 结果工具（复制 / 导出 / 清空） ----
+    auto* resultCard = new QFrame(page);
+    resultCard->setObjectName(QStringLiteral("spriteResultCard"));
+    auto* rc = new QVBoxLayout(resultCard);
+    rc->setContentsMargins(11, 9, 11, 10);
+    rc->setSpacing(7);
+
     auto* textHead = new QHBoxLayout;
     textHead->setSpacing(8);
-    textHead->addWidget(UiStyle::section(QStringLiteral("识别文字"), page));
+    textHead->addWidget(UiStyle::section(QStringLiteral("识别文字"), resultCard));
     textHead->addStretch(1);
-    m_ocrCount = UiStyle::muted(QStringLiteral("0 行 · 0 字"), page);
+    m_ocrCount = UiStyle::muted(QStringLiteral("0 行 · 0 字"), resultCard);
     textHead->addWidget(m_ocrCount);
-    lay->addLayout(textHead);
+    rc->addLayout(textHead);
 
-    m_ocrText = new QPlainTextEdit(page);
+    m_ocrText = new QPlainTextEdit(resultCard);
     m_ocrText->setPlaceholderText(
         QStringLiteral("还没有识别结果：点「识别剪贴板」，或「截图 OCR」框选图片文字…"));
     m_ocrText->setTabChangesFocus(true);
-    m_ocrText->setMinimumHeight(150);
-    lay->addWidget(m_ocrText, 1);
+    m_ocrText->setMinimumHeight(132);
+    rc->addWidget(m_ocrText, 1);
 
     auto* bottom = new QHBoxLayout;
     bottom->setSpacing(7);
-    m_ocrCopyBtn = new QPushButton(QStringLiteral("复制文字"), page);
+    m_ocrCopyBtn = new QPushButton(QStringLiteral("复制文字"), resultCard);
+    m_ocrCopyBtn->setProperty("compact", true);
     withIcon(m_ocrCopyBtn, IconKind::Copy);
     m_ocrCopyBtn->setToolTip(QStringLiteral("把识别结果复制到剪贴板"));
-    m_ocrExportBtn = new QPushButton(QStringLiteral("导出 TXT"), page);
+    m_ocrExportBtn = new QPushButton(QStringLiteral("导出 TXT"), resultCard);
+    m_ocrExportBtn->setProperty("compact", true);
     withIcon(m_ocrExportBtn, IconKind::Download);
     m_ocrExportBtn->setToolTip(QStringLiteral("把识别结果保存为 UTF-8 文本文件"));
-    auto* clearBtn = UiStyle::ghostButton(QStringLiteral("清空"), page);
+    auto* clearBtn = UiStyle::ghostButton(QStringLiteral("清空"), resultCard);
+    clearBtn->setProperty("compact", true);
     withIcon(clearBtn, IconKind::Trash);
     clearBtn->setToolTip(QStringLiteral("清空识别结果（识别进行中会同时取消）"));
     bottom->addWidget(m_ocrCopyBtn);
     bottom->addWidget(m_ocrExportBtn);
     bottom->addStretch(1);
     bottom->addWidget(clearBtn);
-    lay->addLayout(bottom);
+    rc->addLayout(bottom);
+    lay->addWidget(resultCard, 1);
 
+    // ---- ③ 最近记录：紧凑列表，点击回填 ----
     auto* histHead = new QHBoxLayout;
     histHead->setSpacing(8);
     histHead->addWidget(UiStyle::section(QStringLiteral("最近识别"), page));
@@ -766,7 +876,7 @@ QWidget* DesktopSprite::buildOcrPage()
     histHead->addWidget(UiStyle::muted(QStringLiteral("点击回填"), page));
     lay->addLayout(histHead);
     m_ocrHistory = new QListWidget(page);
-    m_ocrHistory->setFixedHeight(64);
+    m_ocrHistory->setFixedHeight(58);
     m_ocrHistory->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     lay->addWidget(m_ocrHistory);
 
@@ -786,6 +896,7 @@ QWidget* DesktopSprite::buildOcrPage()
             updateBusyUi();
         }
         m_ocrText->setPlainText(m_ocrHistoryData.at(idx));
+        fadeInWidget(m_ocrText, 160);
         setStatus(QStringLiteral("已回填历史识别结果（%1 字）").arg(m_ocrHistoryData.at(idx).size()));
     });
     return page;
@@ -796,8 +907,9 @@ QWidget* DesktopSprite::buildTranslatePage()
     auto* page = new QWidget(m_stack);
     auto* lay = new QVBoxLayout(page);
     lay->setContentsMargins(0, 2, 0, 0);
-    lay->setSpacing(5);
+    lay->setSpacing(6);
 
+    // ---- 操作：目标语言 + 截图翻译 ----
     auto* top = new QHBoxLayout;
     top->setSpacing(7);
     top->addWidget(UiStyle::section(QStringLiteral("目标语言"), page));
@@ -818,65 +930,87 @@ QWidget* DesktopSprite::buildTranslatePage()
     top->addWidget(m_transShotBtn);
     lay->addLayout(top);
 
+    // ---- 原文卡（可编辑输入）+ 翻译 / 粘贴 / 复制原文 / 清空 ----
+    auto* srcCard = new QFrame(page);
+    srcCard->setObjectName(QStringLiteral("spriteInputCard"));
+    auto* sc = new QVBoxLayout(srcCard);
+    sc->setContentsMargins(11, 8, 11, 9);
+    sc->setSpacing(6);
+
     auto* srcHead = new QHBoxLayout;
     srcHead->setSpacing(8);
-    srcHead->addWidget(UiStyle::section(QStringLiteral("原文（可修改，自动重译）"), page));
+    srcHead->addWidget(UiStyle::section(QStringLiteral("原文（可修改，自动重译）"), srcCard));
     srcHead->addStretch(1);
-    m_srcCount = UiStyle::muted(QStringLiteral("0 行 · 0 字"), page);
+    m_srcCount = UiStyle::muted(QStringLiteral("0 行 · 0 字"), srcCard);
     srcHead->addWidget(m_srcCount);
-    lay->addLayout(srcHead);
+    sc->addLayout(srcHead);
 
-    m_src = new QPlainTextEdit(page);
+    m_src = new QPlainTextEdit(srcCard);
     m_src->setPlaceholderText(QStringLiteral("输入或粘贴要翻译的文字，停顿后自动翻译；也可以点「截图翻译」…"));
     m_src->setTabChangesFocus(true);
-    m_src->setMinimumHeight(96);
-    lay->addWidget(m_src, 1);
+    m_src->setMinimumHeight(48);
+    sc->addWidget(m_src, 1);
 
     auto* mid = new QHBoxLayout;
-    mid->setSpacing(7);
-    m_translateBtn = UiStyle::primaryButton(QStringLiteral("翻译"), page);
+    mid->setSpacing(6);
+    m_translateBtn = UiStyle::primaryButton(QStringLiteral("翻译"), srcCard);
     withIcon(m_translateBtn, IconKind::Globe, true);
     m_translateBtn->setToolTip(QStringLiteral("立即翻译原文（Ctrl+Enter）"));
-    m_pasteBtn = new QPushButton(QStringLiteral("粘贴"), page);
+    m_pasteBtn = new QPushButton(QStringLiteral("粘贴"), srcCard);
+    m_pasteBtn->setProperty("compact", true);
     withIcon(m_pasteBtn, IconKind::Clipboard);
     m_pasteBtn->setToolTip(QStringLiteral("把剪贴板中的文字填入原文并立即翻译"));
-    auto* clearBtn = UiStyle::ghostButton(QStringLiteral("清空"), page);
+    m_copySrcBtn = new QPushButton(QStringLiteral("复制原文"), srcCard);
+    m_copySrcBtn->setProperty("compact", true);
+    withIcon(m_copySrcBtn, IconKind::Copy);
+    m_copySrcBtn->setToolTip(QStringLiteral("复制原文到剪贴板"));
+    auto* clearBtn = UiStyle::ghostButton(QStringLiteral("清空"), srcCard);
+    clearBtn->setProperty("compact", true);
     withIcon(clearBtn, IconKind::Trash);
     clearBtn->setToolTip(QStringLiteral("清空原文与译文（翻译进行中会同时取消）"));
     mid->addWidget(m_translateBtn);
     mid->addWidget(m_pasteBtn);
+    mid->addWidget(m_copySrcBtn);
     mid->addStretch(1);
     mid->addWidget(clearBtn);
-    lay->addLayout(mid);
+    sc->addLayout(mid);
+    lay->addWidget(srcCard, 1);
+
+    // ---- 译文卡（主结果，强调描边）+ 复制译文 ----
+    auto* dstCard = new QFrame(page);
+    dstCard->setObjectName(QStringLiteral("spriteResultCard"));
+    dstCard->setProperty("accent", true);
+    auto* dc = new QVBoxLayout(dstCard);
+    dc->setContentsMargins(11, 8, 11, 9);
+    dc->setSpacing(6);
 
     auto* dstHead = new QHBoxLayout;
     dstHead->setSpacing(8);
-    dstHead->addWidget(UiStyle::section(QStringLiteral("译文"), page));
+    dstHead->addWidget(UiStyle::section(QStringLiteral("译文"), dstCard));
     dstHead->addStretch(1);
-    m_dstCount = UiStyle::muted(QStringLiteral("0 字"), page);
+    m_dstCount = UiStyle::muted(QStringLiteral("0 字"), dstCard);
     dstHead->addWidget(m_dstCount);
-    lay->addLayout(dstHead);
+    dc->addLayout(dstHead);
 
-    m_dst = new QPlainTextEdit(page);
+    m_dst = new QPlainTextEdit(dstCard);
     m_dst->setReadOnly(true);
     m_dst->setPlaceholderText(
         QStringLiteral("还没有译文：在上方输入原文，或点「粘贴」/「截图翻译」开始…"));
-    m_dst->setMinimumHeight(110);
-    lay->addWidget(m_dst, 1);
+    m_dst->setMinimumHeight(56);
+    dc->addWidget(m_dst, 1);
 
     auto* bottom = new QHBoxLayout;
     bottom->setSpacing(7);
-    m_copySrcBtn = new QPushButton(QStringLiteral("复制原文"), page);
-    withIcon(m_copySrcBtn, IconKind::Copy);
-    m_copySrcBtn->setToolTip(QStringLiteral("复制原文到剪贴板"));
-    m_copyDstBtn = new QPushButton(QStringLiteral("复制译文"), page);
+    m_copyDstBtn = new QPushButton(QStringLiteral("复制译文"), dstCard);
+    m_copyDstBtn->setProperty("compact", true);
     withIcon(m_copyDstBtn, IconKind::Copy);
     m_copyDstBtn->setToolTip(QStringLiteral("复制译文到剪贴板"));
-    bottom->addWidget(m_copySrcBtn);
-    bottom->addWidget(m_copyDstBtn);
     bottom->addStretch(1);
-    lay->addLayout(bottom);
+    bottom->addWidget(m_copyDstBtn);
+    dc->addLayout(bottom);
+    lay->addWidget(dstCard, 1);
 
+    // ---- 最近记录 ----
     auto* histHead = new QHBoxLayout;
     histHead->setSpacing(8);
     histHead->addWidget(UiStyle::section(QStringLiteral("翻译历史"), page));
@@ -884,7 +1018,7 @@ QWidget* DesktopSprite::buildTranslatePage()
     histHead->addWidget(UiStyle::muted(QStringLiteral("点击回填"), page));
     lay->addLayout(histHead);
     m_transHistory = new QListWidget(page);
-    m_transHistory->setFixedHeight(56);
+    m_transHistory->setFixedHeight(48);
     m_transHistory->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     lay->addWidget(m_transHistory);
 
@@ -930,6 +1064,7 @@ QWidget* DesktopSprite::buildTranslatePage()
         m_src->setPlainText(m_transHistoryData.at(idx).first);
         m_settingText = false;
         m_dst->setPlainText(m_transHistoryData.at(idx).second);
+        fadeInWidget(m_dst, 180);
         updateTranslateCounts();
         setStatus(QStringLiteral("已回填历史译文（原文 %1 字 · 译文 %2 字）")
                       .arg(m_transHistoryData.at(idx).first.size())
@@ -1184,9 +1319,16 @@ void DesktopSprite::showMode(Mode mode)
     if (!m_stack)
         return;
     const bool ocr = (mode == Mode::Ocr);
-    m_stack->setCurrentIndex(ocr ? 0 : 1);
+    const int idx = ocr ? 0 : 1;
+    const bool changed = m_stack->currentIndex() != idx;
+    m_stack->setCurrentIndex(idx);
     m_ocrTabBtn->setChecked(ocr);
     m_transTabBtn->setChecked(!ocr);
+    // 分段白胶囊滑到选中项；内容页轻淡入
+    if (auto* track = static_cast<SegmentedTrack*>(m_segTrack))
+        track->setIndex(idx, true);
+    if (changed)
+        fadeInWidget(m_stack->currentWidget(), 170);
     if (!ocr && m_src && m_src->toPlainText().trimmed().isEmpty())
         m_src->setFocus(Qt::OtherFocusReason);
 }
@@ -1316,6 +1458,7 @@ void DesktopSprite::recreateTranslator()
                 const QString fixed = Glossary::fixTranslated(
                     text, m_settings && m_settings->glossaryEnabled);
                 m_dst->setPlainText(fixed);
+                fadeInWidget(m_dst, 200); // 结果出现轻淡入
                 m_transHistoryData.removeIf(
                     [this](const QPair<QString, QString>& p) { return p.first == m_requestText; });
                 m_transHistoryData.prepend({m_requestText, fixed});
@@ -1471,6 +1614,7 @@ void DesktopSprite::recognizeImage(const QImage& image, bool thenTranslate)
                     startTranslate();
                 } else {
                     m_ocrText->setPlainText(text);
+                    fadeInWidget(m_ocrText, 200); // 识别结果出现轻淡入
                     showFeedback(true, QStringLiteral("完成"));
                     setStatus(QStringLiteral("识别完成 · 语言：%1 · %2 行 · %3 字 · 模型：%4 · 耗时 %5 秒")
                                   .arg(r.lang)
@@ -1689,6 +1833,14 @@ void DesktopSprite::updateBusyUi()
 void DesktopSprite::setStatus(const QString& text, bool error)
 {
     UiStyle::setStatus(m_status, text, error);
+    if (m_statusDot) {
+        m_statusDot->setProperty("error", error);
+        if (QStyle* s = m_statusDot->style()) {
+            s->unpolish(m_statusDot);
+            s->polish(m_statusDot);
+        }
+        m_statusDot->update();
+    }
 }
 
 // ================================================================ 外观与交互

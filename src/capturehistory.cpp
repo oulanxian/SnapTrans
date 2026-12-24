@@ -5,6 +5,7 @@
 #include <QBuffer>
 #include <QClipboard>
 #include <QContextMenuEvent>
+#include <QCursor>
 #include <QDir>
 #include <QEvent>
 #include <QFile>
@@ -27,6 +28,7 @@
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPixmap>
+#include <QPointer>
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QSaveFile>
@@ -340,40 +342,29 @@ HistoryPanel::HistoryPanel(CaptureHistory* history, QWidget* parent)
     : QWidget(parent)
     , m_history(history ? history : new CaptureHistory(this))
 {
-    setProperty("appWindow", true);
-    const QColor acc = UiStyle::accentColor();
-    const QColor tint = QColor::fromRgbF(acc.redF() * 0.06 + 0.94,
-                                         acc.greenF() * 0.06 + 0.94,
-                                         acc.blueF() * 0.06 + 0.94);
-    setStyleSheet(QStringLiteral(
-        "HistoryPanel QFrame#historyCard { background: #FFFFFF;"
-        " border: 1px solid #E3EAEE; border-radius: 10px; }"
-        "HistoryPanel QFrame#historyCard:hover { border-color: %1; }"
-        "HistoryPanel QFrame#historyCard[selected=\"true\"] {"
-        " border: 2px solid %2; background: %3; }"
-        "HistoryPanel QLabel#historyThumb { background: %3;"
-        " border: 1px solid #E3EAEE; border-radius: 6px; }"
-        "HistoryPanel QScrollArea { background: transparent; border: none; }")
-                      .arg(acc.lighter(140).name(), acc.name(), tint.name()));
     setFocusPolicy(Qt::StrongFocus); // Delete 键删选中
 
     auto* root = new QVBoxLayout(this);
-    root->setContentsMargins(12, 10, 12, 10);
-    root->setSpacing(8);
+    root->setContentsMargins(18, 10, 18, 14);
+    root->setSpacing(10);
 
     auto* header = new QHBoxLayout;
     header->setSpacing(8);
-    header->addWidget(UiStyle::section(QStringLiteral("截图历史"), this));
+    header->addWidget(UiStyle::section(QStringLiteral("最近截图"), this));
     m_countLabel = UiStyle::muted(QString(), this);
     header->addWidget(m_countLabel);
     header->addStretch(1);
+    header->addWidget(UiStyle::muted(QStringLiteral("选中后可复制 · 另存 · OCR · 翻译"), this));
     root->addLayout(header);
 
     m_scroll = new QScrollArea(this);
+    m_scroll->setObjectName(QStringLiteral("historyScroll"));
     m_scroll->setWidgetResizable(true);
     m_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_scroll->setFrameShape(QFrame::NoFrame);
+    m_scroll->viewport()->setObjectName(QStringLiteral("historyViewport"));
     m_gridHost = new QWidget(m_scroll);
+    m_gridHost->setObjectName(QStringLiteral("historyGridHost"));
     m_grid = new QGridLayout(m_gridHost);
     m_grid->setContentsMargins(0, 0, 0, 0);
     m_grid->setSpacing(kGridSpacing);
@@ -381,32 +372,57 @@ HistoryPanel::HistoryPanel(CaptureHistory* history, QWidget* parent)
     m_scroll->setWidget(m_gridHost);
     root->addWidget(m_scroll, 1);
 
+    // 空状态：虚线圈 + 图标 + 引导文案，替代一行灰色提示
+    m_emptyCard = new QFrame(this);
+    m_emptyCard->setObjectName(QStringLiteral("historyEmpty"));
+    auto* emptyLay = new QVBoxLayout(m_emptyCard);
+    emptyLay->setContentsMargins(28, 34, 28, 34);
+    emptyLay->setSpacing(8);
+    emptyLay->addStretch(1);
+    auto* emptyIcon = new QLabel(m_emptyCard);
+    emptyIcon->setAlignment(Qt::AlignCenter);
+    emptyIcon->setPixmap(UiStyle::lineIcon(QStringLiteral("camera"),
+                                           UiStyle::accentColor(), 36)
+                             .pixmap(36, 36));
+    emptyIcon->setStyleSheet(QStringLiteral("background: transparent;"));
+    auto* emptyTitle = new QLabel(QStringLiteral("还没有截图历史"), m_emptyCard);
+    emptyTitle->setProperty("role", "emptyTitle");
+    emptyTitle->setAlignment(Qt::AlignCenter);
     m_emptyLabel = UiStyle::hint(
-        QStringLiteral("暂无截图历史。截图后会自动保存在这里，可重新 OCR / 翻译。"),
-        this);
+        QStringLiteral("完成一次截图后会自动保存在这里，可随时重新 OCR、翻译或另存。"),
+        m_emptyCard);
     m_emptyLabel->setAlignment(Qt::AlignCenter);
-    root->addWidget(m_emptyLabel);
+    m_emptyLabel->setWordWrap(true);
+    emptyLay->addWidget(emptyIcon);
+    emptyLay->addWidget(emptyTitle);
+    emptyLay->addWidget(m_emptyLabel);
+    emptyLay->addStretch(1);
+    root->addWidget(m_emptyCard, 1);
 
-    auto* bar = new QHBoxLayout;
-    bar->setSpacing(2);
+    // 底部操作栏：独立白色工具条卡片，与网格留出呼吸间距
+    auto* toolbar = new QFrame(this);
+    toolbar->setObjectName(QStringLiteral("historyToolbar"));
+    auto* bar = new QHBoxLayout(toolbar);
+    bar->setContentsMargins(7, 5, 7, 5);
+    bar->setSpacing(3);
     m_copyBtn = UiStyle::iconButton(QStringLiteral("copy"),
                                     QStringLiteral("复制"),
-                                    QStringLiteral("复制选中截图到剪贴板"), this);
+                                    QStringLiteral("复制选中截图到剪贴板"), toolbar);
     m_saveBtn = UiStyle::iconButton(QStringLiteral("save"),
                                     QStringLiteral("保存"),
-                                    QStringLiteral("把选中截图另存为文件"), this);
+                                    QStringLiteral("把选中截图另存为文件"), toolbar);
     m_ocrBtn = UiStyle::iconButton(QStringLiteral("scan"),
                                    QStringLiteral("重新 OCR"),
-                                   QStringLiteral("对选中截图重新提取文字"), this);
+                                   QStringLiteral("对选中截图重新提取文字"), toolbar);
     m_translateBtn = UiStyle::iconButton(QStringLiteral("translate"),
                                          QStringLiteral("重新翻译"),
-                                         QStringLiteral("对选中截图重新翻译"), this);
+                                         QStringLiteral("对选中截图重新翻译"), toolbar);
     m_deleteBtn = UiStyle::iconButton(QStringLiteral("trash"),
                                       QStringLiteral("删除"),
-                                      QStringLiteral("删除选中截图 (Delete)"), this);
+                                      QStringLiteral("删除选中截图 (Delete)"), toolbar);
     m_clearBtn = UiStyle::iconButton(QStringLiteral("trash"),
                                      QStringLiteral("清空"),
-                                     QStringLiteral("清空全部截图历史"), this);
+                                     QStringLiteral("清空全部截图历史"), toolbar);
     bar->addWidget(m_copyBtn);
     bar->addWidget(m_saveBtn);
     bar->addWidget(m_ocrBtn);
@@ -414,10 +430,11 @@ HistoryPanel::HistoryPanel(CaptureHistory* history, QWidget* parent)
     bar->addStretch(1);
     bar->addWidget(m_deleteBtn);
     bar->addWidget(m_clearBtn);
-    root->addLayout(bar);
+    root->addWidget(toolbar);
 
     m_statusLabel = UiStyle::muted(QString(), this);
     m_statusLabel->setProperty("role", "status");
+    m_statusLabel->setContentsMargins(2, 0, 2, 0);
     root->addWidget(m_statusLabel);
 
     connect(m_copyBtn, &QPushButton::clicked, this, &HistoryPanel::copySelected);
@@ -459,7 +476,7 @@ void HistoryPanel::refresh()
     m_countLabel->setText(list.isEmpty()
                               ? QString()
                               : QStringLiteral("共 %1 张").arg(list.size()));
-    m_emptyLabel->setVisible(list.isEmpty());
+    m_emptyCard->setVisible(list.isEmpty());
     m_scroll->setVisible(!list.isEmpty());
 
     m_columns = 0; // 强制 relayoutGrid 按当前宽度重排
@@ -519,6 +536,48 @@ QFrame* HistoryPanel::makeCard(const CaptureHistory::Entry& entry)
     auto* metaLabel = UiStyle::muted(meta, card);
     metaLabel->setToolTip(meta);
     lay->addWidget(metaLabel);
+
+    // 悬停操作：缩略图右下角浮出小按钮（复制 / 重新 OCR / 重新翻译）
+    auto* actions = new QFrame(card);
+    actions->setObjectName(QStringLiteral("cardActions"));
+    actions->setAttribute(Qt::WA_StyledBackground, true);
+    auto* acts = new QHBoxLayout(actions);
+    acts->setContentsMargins(3, 3, 3, 3);
+    acts->setSpacing(2);
+    auto makeAct = [&](const QString& icon, const QString& tip) {
+        auto* b = new QPushButton(actions);
+        b->setProperty("cardAction", true);
+        b->setFixedSize(24, 24);
+        b->setIcon(UiStyle::lineIcon(icon, QColor(), 14));
+        b->setIconSize(QSize(14, 14));
+        b->setCursor(Qt::PointingHandCursor);
+        b->setFocusPolicy(Qt::NoFocus);
+        b->setToolTip(tip);
+        return b;
+    };
+    auto* actCopy = makeAct(QStringLiteral("copy"), QStringLiteral("复制到剪贴板"));
+    auto* actOcr = makeAct(QStringLiteral("scan"), QStringLiteral("重新 OCR"));
+    auto* actTrans = makeAct(QStringLiteral("translate"), QStringLiteral("重新翻译"));
+    acts->addWidget(actCopy);
+    acts->addWidget(actOcr);
+    acts->addWidget(actTrans);
+    actions->adjustSize();
+    actions->move(kCardW - 8 - actions->width() - 4, 8 + 92 - actions->height() - 4);
+    actions->hide();
+    actions->raise();
+    const QString id = entry.id;
+    connect(actCopy, &QPushButton::clicked, this, [this, id] {
+        select(id);
+        copySelected();
+    });
+    connect(actOcr, &QPushButton::clicked, this, [this, id] {
+        select(id);
+        ocrSelected();
+    });
+    connect(actTrans, &QPushButton::clicked, this, [this, id] {
+        select(id);
+        translateSelected();
+    });
 
     // 卡片及其子控件的点击都归到选中 / 右键菜单 / 双击复制
     card->installEventFilter(this);
@@ -600,6 +659,32 @@ void HistoryPanel::setStatusText(const QString& text, bool error)
 
 bool HistoryPanel::eventFilter(QObject* watched, QEvent* event)
 {
+    // 悬停卡片时露出快捷操作，离开后自动收起
+    if ((event->type() == QEvent::Enter || event->type() == QEvent::Leave)
+        && watched->inherits("QWidget")) {
+        auto* w = static_cast<QWidget*>(watched);
+        while (w && w->property("historyId").toString().isEmpty())
+            w = w->parentWidget();
+        if (w) {
+            if (event->type() == QEvent::Enter) {
+                if (auto* acts = w->findChild<QFrame*>(QStringLiteral("cardActions")))
+                    acts->show();
+            } else {
+                QPointer<QWidget> card(w);
+                QTimer::singleShot(0, this, [card] {
+                    if (!card)
+                        return;
+                    const QPoint p = card->mapFromGlobal(QCursor::pos());
+                    if (!card->rect().contains(p)) {
+                        if (auto* acts = card->findChild<QFrame*>(
+                                QStringLiteral("cardActions")))
+                            acts->hide();
+                    }
+                });
+            }
+        }
+        return QWidget::eventFilter(watched, event);
+    }
     if (event->type() == QEvent::MouseButtonPress
         || event->type() == QEvent::MouseButtonDblClick
         || event->type() == QEvent::ContextMenu) {

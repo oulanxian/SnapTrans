@@ -117,6 +117,7 @@ private:
     // 小窗
     QFrame* m_panel = nullptr;
     QStackedWidget* m_stack = nullptr;
+    QWidget* m_segTrack = nullptr;             // 自绘分段轨道（滑块动画）
     QPushButton* m_ocrTabBtn = nullptr;
     QPushButton* m_transTabBtn = nullptr;
     QLabel* m_headerStatus = nullptr;          // 顶部状态行：引擎 · 模型 · 目标语言
@@ -146,6 +147,7 @@ private:
 
     // 共用
     QLabel* m_status = nullptr;
+    QLabel* m_statusDot = nullptr;             // 状态条左侧色点（错误变红）
     Translator* m_translator = nullptr;
     QTimer* m_debounce = nullptr;              // 改原文后防抖自动重译
 

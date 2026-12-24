@@ -606,6 +606,7 @@ CloudSyncCard::CloudSyncCard(QWidget* parent)
     m_interval->setRange(5, 1440);
     m_interval->setValue(30);
     m_interval->setSuffix(QStringLiteral(" 分钟"));
+    m_interval->setMinimumWidth(112);
     autoRow->addWidget(m_autoSync);
     autoRow->addWidget(m_interval);
     autoRow->addStretch(1);

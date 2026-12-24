@@ -105,6 +105,7 @@ private:
     // 翻译
     QComboBox* m_engine = nullptr;
     QWidget* m_aiCard = nullptr;
+    QWidget* m_localCard = nullptr;
     QComboBox* m_aiProtocol = nullptr;
     QLineEdit* m_aiBaseUrl = nullptr;
     QLineEdit* m_aiApiKey = nullptr;

@@ -7,8 +7,10 @@
 
 class QApplication;
 class QComboBox;
+class QGridLayout;
 class QHBoxLayout;
 class QLabel;
+class QLayout;
 class QMenu;
 class QPushButton;
 class QResizeEvent;
@@ -62,6 +64,22 @@ QIcon lineIcon(const QString& name, const QColor& color = QColor(), int size = 2
 // 带线性图标的幽灵按钮（图标 + 可选文字）；text 为空时为纯图标按钮。
 QPushButton* iconButton(const QString& iconName, const QString& text,
                         const QString& toolTip, QWidget* parent = nullptr);
+
+// 统一表单行：左标签列固定宽、右控件列自动伸展，可选控件下方说明文字。
+// 替代各页面分散的 QFormLayout + QLabel 拼接，保证标签列/控件列/说明缩进一致。
+class FormGrid : public QWidget
+{
+public:
+    explicit FormGrid(QWidget* parent = nullptr);
+    void addRow(const QString& label, QWidget* field, const QString& help = QString());
+    void addRow(const QString& label, QLayout* field, const QString& help = QString());
+    void setLabelWidth(int width);
+
+private:
+    QGridLayout* m_grid = nullptr;
+    int m_row = 0;
+    int m_labelWidth = 92;
+};
 
 // 无边框圆角窗口外壳：给宿主窗口装自定义标题栏（品牌标 + 标题/副标题 +
 // 最小化/最大化/关闭），带柔和阴影、整窗拖动、边缘拖拽缩放与最大化贴边。
@@ -117,6 +135,9 @@ QFrame* card(QWidget* parent = nullptr);
 
 // 状态栏文字（默认灰蓝，error=true 时红色）
 void setStatus(QLabel* label, const QString& text, bool error = false);
+
+// 结果出现 / 切换时的轻淡入（170ms OutCubic）；不改变布局尺寸，结束后摘掉效果
+void fadeInWidget(QWidget* w, int duration = 170);
 
 // 弹出保存对话框把纯文本写入 .txt；返回保存路径（取消或失败返回空串，error 给出原因）
 QString exportText(QWidget* parent, const QString& text, const QString& suggestedName,

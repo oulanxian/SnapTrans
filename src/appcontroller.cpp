@@ -902,11 +902,12 @@ void AppController::openHistory()
         win->setAttribute(Qt::WA_DeleteOnClose);
         win->setProperty("appWindow", true);
         win->setWindowTitle(QStringLiteral("SnapTrans · 截图历史"));
-        win->resize(760, 560);
-        auto* lay = new QVBoxLayout(win);
-        lay->setContentsMargins(12, 10, 12, 12);
-        auto* panel = new HistoryPanel(m_history, win);
-        lay->addWidget(panel);
+        win->resize(840, 620);
+        win->setMinimumSize(680, 500);
+        auto* shell = new UiStyle::WindowShell(
+            win, QStringLiteral("截图历史"), QStringLiteral("点选卡片 · 双击复制 · Delete 删除"));
+        auto* panel = new HistoryPanel(m_history, shell);
+        shell->body()->addWidget(panel);
         connect(panel, &HistoryPanel::ocrRequested, this,
                 [this](const QImage& img) { handleOcrImage(img, QCursor::pos()); });
         connect(panel, &HistoryPanel::translateRequested, this,
@@ -925,11 +926,12 @@ void AppController::openVocab(bool startReview)
         win->setAttribute(Qt::WA_DeleteOnClose);
         win->setProperty("appWindow", true);
         win->setWindowTitle(QStringLiteral("SnapTrans · 生词本"));
-        win->resize(760, 600);
-        auto* lay = new QVBoxLayout(win);
-        lay->setContentsMargins(12, 10, 12, 12);
-        m_vocabPanel = new VocabPanel(m_vocab, &m_settings, win);
-        lay->addWidget(m_vocabPanel);
+        win->resize(860, 680);
+        win->setMinimumSize(700, 560);
+        auto* shell = new UiStyle::WindowShell(
+            win, QStringLiteral("生词本"), QStringLiteral("划词收藏 · 间隔复习 · 导出 CSV / Anki"));
+        m_vocabPanel = new VocabPanel(m_vocab, &m_settings, shell);
+        shell->body()->addWidget(m_vocabPanel);
         connect(m_vocabPanel, &VocabPanel::wordActivated, this,
                 [this](const QString& word) {
                     showDictionaryPopup(word, QString(), &m_settings, m_vocab,

@@ -43,27 +43,23 @@ TextTranslateDialog::TextTranslateDialog(const AppSettings* settings, QWidget* p
         resize(qMin(1000, avail.width()), qMin(650, avail.height()));
     }
 
-    auto* root = new QVBoxLayout(this);
-    root->setContentsMargins(16, 14, 16, 14);
-    root->setSpacing(12);
-
-    // ---------------- 标题区 ----------------
-    auto* head = new QHBoxLayout;
-    head->setSpacing(10);
-    auto* titles = new QVBoxLayout;
-    titles->setSpacing(2);
-    titles->addWidget(UiStyle::title(QStringLiteral("文字翻译"), this));
-    titles->addWidget(UiStyle::subtitle(
-        QStringLiteral("输入、粘贴或编辑文字后自动翻译；译文可一键复制"), this));
-    head->addLayout(titles);
-    head->addStretch(1);
-    m_engineBadge = UiStyle::badge(QString(), this);
+    // ---------------- 无边框圆角外壳：标题栏承载标题/说明/引擎徽标 ----------------
+    auto* shell = new UiStyle::WindowShell(
+        this, QStringLiteral("文字翻译"),
+        QStringLiteral("输入、粘贴或编辑文字后自动翻译 · 译文可一键复制"));
+    m_engineBadge = UiStyle::badge(QString(), shell);
     m_engineBadge->setToolTip(QStringLiteral("在托盘菜单「设置 → 翻译」中可切换翻译引擎与本地模型"));
-    head->addWidget(m_engineBadge, 0, Qt::AlignVCenter);
-    root->addLayout(head);
+    shell->addHeaderWidget(m_engineBadge);
+
+    auto* content = new QWidget(shell);
+    content->setObjectName(QStringLiteral("windowContent"));
+    shell->body()->addWidget(content);
+    auto* root = new QVBoxLayout(content);
+    root->setContentsMargins(18, 8, 18, 14);
+    root->setSpacing(10);
 
     // ---------------- 语言栏 ----------------
-    auto* langCard = UiStyle::card(this);
+    auto* langCard = UiStyle::card(content);
     auto* langRow = new QHBoxLayout(langCard);
     langRow->setContentsMargins(12, 8, 12, 8);
     langRow->setSpacing(8);
@@ -107,7 +103,7 @@ TextTranslateDialog::TextTranslateDialog(const AppSettings* settings, QWidget* p
     root->addWidget(langCard);
 
     // ---------------- 原文 / 译文 ----------------
-    auto* split = new QSplitter(Qt::Horizontal, this);
+    auto* split = new QSplitter(Qt::Horizontal, content);
     split->setChildrenCollapsible(false);
     split->setHandleWidth(10);
 
@@ -151,7 +147,7 @@ TextTranslateDialog::TextTranslateDialog(const AppSettings* settings, QWidget* p
 
     // 对照双栏页：每行一段原文/译文，行高按较长一段自适应，
     // 单滚动条天然同步（不会出现两栏滚动错位）
-    auto* compareCard = UiStyle::card(this);
+    auto* compareCard = UiStyle::card(content);
     auto* compareLay = new QVBoxLayout(compareCard);
     compareLay->setContentsMargins(12, 10, 12, 12);
     compareLay->setSpacing(8);
@@ -174,7 +170,7 @@ TextTranslateDialog::TextTranslateDialog(const AppSettings* settings, QWidget* p
     m_compare->setShowGrid(true);
     compareLay->addWidget(m_compare, 1);
 
-    m_stack = new QStackedWidget(this);
+    m_stack = new QStackedWidget(content);
     m_stack->addWidget(split);       // 页 0：编辑双栏（原有）
     m_stack->addWidget(compareCard); // 页 1：对照双栏
     root->addWidget(m_stack, 1);
@@ -188,16 +184,16 @@ TextTranslateDialog::TextTranslateDialog(const AppSettings* settings, QWidget* p
     // ---------------- 按钮行 ----------------
     auto* btnRow = new QHBoxLayout;
     btnRow->setSpacing(8);
-    m_translateBtn = UiStyle::primaryButton(QStringLiteral("翻译  Ctrl+Enter"), this);
-    m_copyBtn = new QPushButton(QStringLiteral("复制译文"), this);
+    m_translateBtn = UiStyle::primaryButton(QStringLiteral("翻译  Ctrl+Enter"), content);
+    m_copyBtn = new QPushButton(QStringLiteral("复制译文"), content);
     m_copyBtn->setToolTip(QStringLiteral("把译文复制到剪贴板"));
     m_copyBtn->setEnabled(false);
-    m_copyCompareBtn = new QPushButton(QStringLiteral("复制对照"), this);
+    m_copyCompareBtn = new QPushButton(QStringLiteral("复制对照"), content);
     m_copyCompareBtn->setToolTip(QStringLiteral("把原文与译文逐段交替复制到剪贴板"));
     m_copyCompareBtn->setEnabled(false);
-    auto* pasteBtn = new QPushButton(QStringLiteral("粘贴"), this);
+    auto* pasteBtn = new QPushButton(QStringLiteral("粘贴"), content);
     pasteBtn->setToolTip(QStringLiteral("把剪贴板中的文字填入原文"));
-    auto* clearBtn = UiStyle::ghostButton(QStringLiteral("清空"), this);
+    auto* clearBtn = UiStyle::ghostButton(QStringLiteral("清空"), content);
     clearBtn->setToolTip(QStringLiteral("清空原文与译文"));
 
     btnRow->addWidget(m_translateBtn);
@@ -209,7 +205,7 @@ TextTranslateDialog::TextTranslateDialog(const AppSettings* settings, QWidget* p
     root->addLayout(btnRow);
 
     // ---------------- 状态行 ----------------
-    m_status = new QLabel(this);
+    m_status = new QLabel(content);
     m_status->setWordWrap(true);
     m_status->setTextInteractionFlags(Qt::TextSelectableByMouse);
     root->addWidget(m_status);
@@ -482,6 +478,7 @@ void TextTranslateDialog::onTranslated(const QString& src, const QString& text)
                               ? m_glossary.applyAfter(text, &glossaryReplaced)
                               : text;
     m_output->setPlainText(fixed);
+    UiStyle::fadeInWidget(m_output, 190); // 译文出现轻淡入
     m_outputCount->setText(QStringLiteral("%1 字").arg(fixed.size()));
     m_copyBtn->setEnabled(!fixed.isEmpty());
     m_copyCompareBtn->setEnabled(!fixed.isEmpty()
@@ -681,6 +678,8 @@ void TextTranslateDialog::setCompareMode(bool on)
     if (!m_stack)
         return;
     m_stack->setCurrentIndex(on ? 1 : 0);
+    if (QWidget* page = m_stack->currentWidget())
+        UiStyle::fadeInWidget(page, 170); // 切换编辑/对照时淡入
     if (on) {
         refreshCompare();
         if (m_output->toPlainText().trimmed().isEmpty())

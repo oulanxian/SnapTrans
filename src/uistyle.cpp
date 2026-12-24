@@ -5,6 +5,7 @@
 #include <QDateTime>
 #include <QEvent>
 #include <QGraphicsDropShadowEffect>
+#include <QGridLayout>
 #include <QListView>
 #include <QMenu>
 #include <QStyledItemDelegate>
@@ -25,12 +26,15 @@
 #include <QPainterPath>
 #include <QPalette>
 #include <QPixmap>
+#include <QPointer>
+#include <QPropertyAnimation>
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QStyle>
 #include <QStyleFactory>
+#include <QTimer>
 
 #include <cmath>
 
@@ -84,7 +88,33 @@ QLabel[role="section"] {
     font-size: 13px; font-weight: 700; color: #263C46; background: transparent;
     border-left: 3px solid __ACC__; padding-left: 9px; min-height: 15px;
 }
+QLabel[role="formLabel"] { font-size: 12px; color: #506772; background: transparent; }
+QLabel[role="formValue"] { font-size: 12px; color: #1E2E37; background: transparent; }
+QLabel[role="formHelp"] { font-size: 11px; color: #8196A0; background: transparent; }
 QLabel[role="hint"] { font-size: 11px; color: #7A8E98; background: transparent; }
+QLabel[role="emptyTitle"] { font-size: 15px; font-weight: 600; color: #314852; background: transparent; }
+QFrame#historyEmpty QLabel { background: transparent; }
+QFrame#historyToolbar { background: #FFFFFF; border: 1px solid #E4ECF0; border-radius: 12px; }
+QFrame#historyCard { background: #FFFFFF; border: 1px solid #E3EAEE; border-radius: 10px; }
+QFrame#historyCard:hover { border-color: __ACC_BOR__; }
+QFrame#historyCard[selected="true"] { border: 2px solid __ACC__; background: __ACC_T0__; }
+QLabel#historyThumb { background: __ACC_T0__; border: 1px solid #E3EAEE; border-radius: 6px; }
+QScrollArea#historyScroll, QWidget#historyViewport, QWidget#historyGridHost {
+    background: transparent; border: none;
+}
+QFrame#cardActions {
+    background: rgba(255, 255, 255, 242); border: 1px solid #D6E4EC; border-radius: 10px;
+}
+QFrame#historyEmpty {
+    background: qlineargradient(x1:0, y1:0, x2:0.5, y2:1,
+        stop:0 #FFFFFF, stop:1 __ACC_T0__);
+    border: 1px dashed #C9DFE7; border-radius: 14px;
+}
+QPushButton[cardAction="true"] {
+    background: rgba(255, 255, 255, 235); border: 1px solid #D9E6EC;
+    border-radius: 11px; padding: 0; min-height: 0;
+}
+QPushButton[cardAction="true"]:hover { background: __ACC_T2__; border-color: __ACC__; }
 QLabel[role="muted"] { font-size: 11px; color: #8698A2; background: transparent; }
 QLabel[role="badge"] {
     font-size: 10px; font-weight: 600; color: __ACC_D__; background: __ACC_T__;
@@ -128,6 +158,25 @@ QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QPlainTextEdit, QTextEdit {
     selection-background-color: __ACC__; selection-color: #FFFFFF;
 }
 QLineEdit, QSpinBox, QDoubleSpinBox { padding: 3px 10px; min-height: 24px; }
+QSpinBox, QDoubleSpinBox { padding-right: 28px; }
+QSpinBox::up-button, QDoubleSpinBox::up-button {
+    subcontrol-origin: border; subcontrol-position: top right;
+    width: 24px; margin: 1px 1px 0 0; border: none;
+    border-left: 1px solid #E3EAEE; background: transparent;
+}
+QSpinBox::down-button, QDoubleSpinBox::down-button {
+    subcontrol-origin: border; subcontrol-position: bottom right;
+    width: 24px; margin: 0 1px 1px 0; border: none;
+    border-left: 1px solid #E3EAEE; background: transparent;
+}
+QSpinBox::up-button:hover, QSpinBox::down-button:hover,
+QDoubleSpinBox::up-button:hover, QDoubleSpinBox::down-button:hover {
+    background: __ACC_T__;
+}
+QSpinBox::up-button:pressed, QSpinBox::down-button:pressed,
+QDoubleSpinBox::up-button:pressed, QDoubleSpinBox::down-button:pressed {
+    background: __ACC_T2__;
+}
 QPlainTextEdit, QTextEdit { padding: 7px; }
 QLineEdit:hover, QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover,
 QPlainTextEdit:hover, QTextEdit:hover { border-color: #B9CDD6; }
@@ -201,15 +250,32 @@ QFrame#spritePanel QPlainTextEdit[readOnly="true"] { background: #F6F9FB; }
 QFrame#spritePanel QPushButton { padding: 4px 11px; border-radius: 8px; }
 QFrame#spritePanel QPushButton[variant="primary"] { padding: 4px 13px; }
 QFrame#spritePanel QPushButton[variant="ghost"] { padding: 4px 9px; }
+QFrame#spritePanel QPushButton[compact="true"] { padding: 4px 8px; font-size: 12px; }
 QFrame#segTrack { background: #EDF2F6; border: 1px solid #E0E9EE; border-radius: 12px; }
+/* 选中白胶囊由 SegmentedTrack::paintEvent 自绘并滑动，按钮本身保持透明 */
 QFrame#segTrack QPushButton[segment="true"] {
     background: transparent; border: 1px solid transparent; border-radius: 9px;
-    color: #5B727E; padding: 4px 12px; font-weight: 600;
+    color: #5B727E; padding: 5px 12px; font-weight: 600;
 }
-QFrame#segTrack QPushButton[segment="true"]:hover { color: __ACC_D__; background: __ACC_T__; }
+QFrame#segTrack QPushButton[segment="true"]:hover { color: __ACC_D__; background: transparent; }
 QFrame#segTrack QPushButton[segment="true"]:checked {
-    background: #FFFFFF; border: 1px solid __ACC_BOR__; color: __ACC_D__;
+    background: transparent; border: 1px solid transparent; color: __ACC_D__;
 }
+QFrame#spriteStatus { background: rgba(255,255,255,215); border: 1px solid #E2EBF0; border-radius: 10px; }
+QFrame#spriteStatus QLabel { background: transparent; }
+QLabel#spriteStatusDot { color: __ACC__; font-size: 10px; }
+QLabel#spriteStatusDot[error="true"] { color: #D64545; }
+QFrame#spriteInputCard, QFrame#spriteResultCard {
+    background: rgba(255,255,255,225); border: 1px solid #DEE8ED; border-radius: 12px;
+}
+QFrame#spriteResultCard[accent="true"] {
+    border: 1px solid __ACC_BOR__;
+    background: qlineargradient(x1:0, y1:0, x2:0.4, y2:1, stop:0 #FFFFFF, stop:1 __ACC_T0__);
+}
+QFrame#spriteInputCard QPlainTextEdit, QFrame#spriteResultCard QPlainTextEdit {
+    border: 1px solid #E3ECF1; background: #FFFFFF;
+}
+QFrame#spriteResultCard QPlainTextEdit[readOnly="true"] { background: #FFFFFF; }
 QFrame#spritePanel QListWidget {
     background: #FFFFFF; border: 1px solid #E2EBEF; border-radius: 11px; padding: 4px; outline: 0;
 }
@@ -1182,6 +1248,94 @@ QFrame* card(QWidget* parent)
     auto* f = new QFrame(parent);
     f->setObjectName(QStringLiteral("card"));
     return f;
+}
+
+// ============================================================ FormGrid
+
+FormGrid::FormGrid(QWidget* parent)
+    : QWidget(parent)
+{
+    m_grid = new QGridLayout(this);
+    m_grid->setContentsMargins(0, 0, 0, 0);
+    m_grid->setHorizontalSpacing(14);
+    m_grid->setVerticalSpacing(6);
+    m_grid->setColumnMinimumWidth(0, m_labelWidth);
+    m_grid->setColumnStretch(1, 1);
+}
+
+void FormGrid::setLabelWidth(int width)
+{
+    m_labelWidth = qMax(40, width);
+    m_grid->setColumnMinimumWidth(0, m_labelWidth);
+    for (int i = 0; i < m_grid->count(); ++i) {
+        QLayoutItem* item = m_grid->itemAt(i);
+        if (item && item->widget()
+            && item->widget()->property("role").toString() == QLatin1String("formLabel"))
+            item->widget()->setFixedWidth(m_labelWidth);
+    }
+}
+
+void FormGrid::addRow(const QString& label, QWidget* field, const QString& help)
+{
+    auto* l = new QLabel(label, this);
+    l->setProperty("role", "formLabel");
+    l->setFixedWidth(m_labelWidth);
+    l->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    m_grid->addWidget(l, m_row, 0, 1, 1, Qt::AlignLeft | Qt::AlignVCenter);
+    if (field) {
+        field->setParent(this);
+        m_grid->addWidget(field, m_row, 1, Qt::AlignVCenter);
+    }
+    ++m_row;
+    if (!help.isEmpty()) {
+        auto* h = new QLabel(help, this);
+        h->setProperty("role", "formHelp");
+        h->setWordWrap(true);
+        h->setTextInteractionFlags(Qt::NoTextInteraction);
+        m_grid->addWidget(h, m_row, 1);
+        ++m_row;
+    }
+}
+
+void FormGrid::addRow(const QString& label, QLayout* field, const QString& help)
+{
+    auto* l = new QLabel(label, this);
+    l->setProperty("role", "formLabel");
+    l->setFixedWidth(m_labelWidth);
+    l->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    m_grid->addWidget(l, m_row, 0, 1, 1, Qt::AlignLeft | Qt::AlignVCenter);
+    if (field)
+        m_grid->addLayout(field, m_row, 1);
+    ++m_row;
+    if (!help.isEmpty()) {
+        auto* h = new QLabel(help, this);
+        h->setProperty("role", "formHelp");
+        h->setWordWrap(true);
+        m_grid->addWidget(h, m_row, 1);
+        ++m_row;
+    }
+}
+
+void fadeInWidget(QWidget* w, int duration)
+{
+    if (!w || !w->isVisible())
+        return;
+    auto* eff = new QGraphicsOpacityEffect(w);
+    eff->setOpacity(0.0);
+    w->setGraphicsEffect(eff);
+    auto* anim = new QPropertyAnimation(eff, "opacity", w);
+    anim->setDuration(duration);
+    anim->setStartValue(0.0);
+    anim->setEndValue(1.0);
+    anim->setEasingCurve(QEasingCurve::OutCubic);
+    QPointer<QGraphicsOpacityEffect> guard(eff);
+    QObject::connect(anim, &QPropertyAnimation::finished, w, [w, guard] {
+        QTimer::singleShot(0, w, [w, guard] {
+            if (guard && w->graphicsEffect() == guard)
+                w->setGraphicsEffect(nullptr);
+        });
+    });
+    anim->start(QAbstractAnimation::DeleteWhenStopped);
 }
 
 void setStatus(QLabel* label, const QString& text, bool error)

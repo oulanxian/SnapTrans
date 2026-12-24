@@ -162,6 +162,7 @@ private:
 
     QLabel* m_countLabel = nullptr;
     QLabel* m_emptyLabel = nullptr;
+    QFrame* m_emptyCard = nullptr;
     QLabel* m_statusLabel = nullptr;
     QScrollArea* m_scroll = nullptr;
     QWidget* m_gridHost = nullptr;

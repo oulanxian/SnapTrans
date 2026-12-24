@@ -43,8 +43,13 @@ namespace {
 // 使卡片/面板脱离全局样式单独嵌入时也不走样。
 const char* kVocabStyle = R"(
 QWidget#vocabRoot { background: #F2F6F8; }
+QWidget#vocabRoot[shellEmbedded="true"] { background: transparent; }
 QFrame#vocabCard { background: #FFFFFF; border: 1px solid #E3EAEE; border-radius: 10px; }
 QFrame#vocabCard QLabel { background: transparent; }
+QListWidget { background: #FFFFFF; border: 1px solid #E2EBEF; border-radius: 9px; padding: 4px; outline: 0; }
+QListWidget::item { padding: 5px 8px; border-radius: 6px; }
+QListWidget::item:hover { background: rgba(20, 136, 166, 0.06); }
+QListWidget::item:selected { background: rgba(20, 136, 166, 0.14); color: #0F7791; }
 QLabel#vocabWord { font-size: 22px; font-weight: 700; color: #14232B; }
 QLabel#vocabPhonetic { font-size: 13px; color: #6E828C; }
 QLabel#vocabBody { font-size: 13px; color: #24363F; }
@@ -872,6 +877,7 @@ VocabPanel::VocabPanel(VocabStore* store, const AppSettings* settings, QWidget* 
     , m_settings(settings)
 {
     setObjectName(QStringLiteral("vocabRoot"));
+    setProperty("shellEmbedded", true);
     setStyleSheet(QString::fromUtf8(kVocabStyle));
     buildUi();
     if (m_store)
@@ -882,8 +888,8 @@ VocabPanel::VocabPanel(VocabStore* store, const AppSettings* settings, QWidget* 
 void VocabPanel::buildUi()
 {
     auto* outer = new QVBoxLayout(this);
-    outer->setContentsMargins(10, 10, 10, 10);
-    outer->setSpacing(8);
+    outer->setContentsMargins(18, 8, 18, 14);
+    outer->setSpacing(10);
 
     m_statsLabel = UiStyle::section(QString(), this);
     outer->addWidget(m_statsLabel);
@@ -1085,6 +1091,9 @@ void VocabPanel::refreshList()
                 : QStringLiteral("没有匹配「%1」的生词。").arg(m_searchEdit->text().trimmed()),
             m_list);
         item->setFlags(Qt::NoItemFlags);
+        item->setForeground(QColor(QStringLiteral("#8A9DA7")));
+        item->setTextAlignment(Qt::AlignCenter);
+        item->setSizeHint(QSize(0, 56));
     }
 }
 

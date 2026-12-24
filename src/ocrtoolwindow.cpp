@@ -74,27 +74,23 @@ OcrToolWindow::OcrToolWindow(QWidget* parent)
     }
     setAcceptDrops(true);
 
-    auto* root = new QVBoxLayout(this);
-    root->setContentsMargins(16, 14, 16, 14);
-    root->setSpacing(12);
-
-    // ---------------- 标题区 ----------------
-    auto* head = new QHBoxLayout;
-    head->setSpacing(10);
-    auto* titles = new QVBoxLayout;
-    titles->setSpacing(2);
-    titles->addWidget(UiStyle::title(QStringLiteral("OCR 文字提取"), this));
-    m_subtitle = UiStyle::subtitle(QString(), this);
-    titles->addWidget(m_subtitle);
-    head->addLayout(titles);
-    head->addStretch(1);
-    m_badge = UiStyle::badge(QString(), this);
-    head->addWidget(m_badge, 0, Qt::AlignVCenter);
+    // ---------------- 无边框圆角外壳：标题栏承载标题/模型说明/徽标 ----------------
+    auto* shell = new UiStyle::WindowShell(this, QStringLiteral("OCR 文字提取"));
+    m_subtitle = UiStyle::subtitle(QString(), shell);
+    shell->addHeaderWidget(m_subtitle);
+    m_badge = UiStyle::badge(QString(), shell);
+    shell->addHeaderWidget(m_badge);
     refreshModelInfo();
-    root->addLayout(head);
+
+    auto* content = new QWidget(shell);
+    content->setObjectName(QStringLiteral("windowContent"));
+    shell->body()->addWidget(content);
+    auto* root = new QVBoxLayout(content);
+    root->setContentsMargins(18, 8, 18, 14);
+    root->setSpacing(10);
 
     // ---------------- 工具栏 ----------------
-    auto* barCard = UiStyle::card(this);
+    auto* barCard = UiStyle::card(content);
     auto* bar = new QHBoxLayout(barCard);
     bar->setContentsMargins(10, 8, 10, 8);
     bar->setSpacing(8);
@@ -126,7 +122,7 @@ OcrToolWindow::OcrToolWindow(QWidget* parent)
     root->addWidget(barCard);
 
     // ---------------- 预览 + 结果 ----------------
-    auto* split = new QSplitter(Qt::Horizontal, this);
+    auto* split = new QSplitter(Qt::Horizontal, content);
     split->setChildrenCollapsible(false);
     split->setHandleWidth(10);
 
@@ -181,10 +177,10 @@ OcrToolWindow::OcrToolWindow(QWidget* parent)
     // ---------------- 底部状态行 ----------------
     auto* foot = new QHBoxLayout;
     foot->setSpacing(10);
-    m_status = new QLabel(this);
+    m_status = new QLabel(content);
     m_status->setWordWrap(true);
     m_status->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    auto* keyHint = UiStyle::muted(QStringLiteral("Ctrl+O 打开图片 · Ctrl+S 导出文本"), this);
+    auto* keyHint = UiStyle::muted(QStringLiteral("Ctrl+O 打开图片 · Ctrl+S 导出文本"), content);
     foot->addWidget(m_status, 1);
     foot->addWidget(keyHint, 0, Qt::AlignRight | Qt::AlignVCenter);
     root->addLayout(foot);
@@ -299,7 +295,7 @@ void OcrToolWindow::refreshModelInfo()
     const QString name = OcrEngine::modelDisplayName();
     if (m_subtitle)
         m_subtitle->setText(
-            QStringLiteral("离线 %1 模型 · 图片不上传 · 识别结果可编辑后复制或导出").arg(name));
+            QStringLiteral("离线 %1 · 图片不上传 · 结果可编辑后复制或导出").arg(name));
     if (m_badge)
         m_badge->setText(QStringLiteral("本地离线 · %1").arg(name));
 }
@@ -348,6 +344,7 @@ void OcrToolWindow::startOcr(bool force)
         }
         const QString text = r.joined();
         m_text->setPlainText(text);
+        UiStyle::fadeInWidget(m_text, 190); // 识别结果出现轻淡入
         const QString tip = OcrEngine::accuracyTip();
         if (r.lines.isEmpty()) {
             setStatus(QStringLiteral("没有识别到文字（语言：%1）。可尝试「重新识别」或换一张更清晰的图片。%2")
