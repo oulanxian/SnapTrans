@@ -21,6 +21,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QFontInfo>
+#include <QFontMetrics>
 #include <QPainter>
 #include <QTemporaryDir>
 #include <QHostAddress>
@@ -1155,15 +1157,28 @@ int main(int argc, char* argv[])
     img.fill(Qt::white);
     {
         QPainter pt(&img);
+        // Auto-fit: shrink until the longest line fits with wide margins.
+        // Windows CI font fallback metrics differ wildly (bbox spanned the
+        // full canvas width and glyphs were clipped at both edges).
+        const QString line1 = QStringLiteral("Hello world!");
+        const QString line2 = QStringLiteral("This is SnapTrans selftest.");
         QFont f(QStringLiteral("Arial"));
-        f.setPixelSize(64);
         f.setBold(true);
+        int px = 64;
+        for (; px > 16; px -= 4) {
+            f.setPixelSize(px);
+            const QFontMetrics fm(f);
+            if (fm.horizontalAdvance(line2) <= img.width() - 240)
+                break;
+        }
+        std::printf("::notice title=selftest font::px=%d advance=%d family=%s\n",
+                    px, QFontMetrics(f).horizontalAdvance(line2),
+                    QFontInfo(f).family().toStdString().c_str());
+        std::fflush(stdout);
         pt.setFont(f);
         pt.setPen(Qt::black);
-        pt.drawText(QRect(0, 40, img.width(), 120), Qt::AlignCenter,
-                    "Hello world!");
-        pt.drawText(QRect(0, 190, img.width(), 120), Qt::AlignCenter,
-                    "This is SnapTrans selftest.");
+        pt.drawText(QRect(120, 40, img.width() - 240, 120), Qt::AlignCenter, line1);
+        pt.drawText(QRect(120, 190, img.width() - 240, 120), Qt::AlignCenter, line2);
         pt.end();
     }
     if (mode == QLatin1String("dark"))
